@@ -1,5 +1,18 @@
 # Progress Log
 
+## 2026-12-03. Unpinned Node.js And pnpm
+
+- By owner decision the project follows current Node.js and pnpm releases instead of pinning them.
+  Removed `packageManager: pnpm@11.5.0` (pnpm switched itself to that exact version whenever it
+  was set) and the Node upper bound: `engines.node` is now `>=26`, still enforced as a floor by
+  `engineStrict`. CI installs the latest pnpm and the newest Node release matching `engines`.
+- Verified locally with pnpm 12.26.0 (the current `latest`) on Node 26.14.0: frozen install reads
+  the existing lockfile without changes, `--lockfile-only` rewrites nothing, and Prisma validation,
+  typecheck, lint, audit, 110 tests (DB integration skipped without a database) and the production
+  build pass. A frozen install on Node 24 still fails with `ERR_PNPM_UNSUPPORTED_ENGINE`.
+- Trade-off: a new pnpm major that changes the lockfile format or a new Node major can break CI or
+  the server build without any change in this repository. Fix forward when that happens.
+
 ## 2026-12-03. Node.js 26 Requirement And Dependency Advisories
 
 - CI on `master` had been red since `1083d26` (2026-10-26): the production audit reported 20
