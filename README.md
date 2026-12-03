@@ -102,8 +102,9 @@ future permanent production domain.
 
 Install dependencies:
 
-Use Node.js 26 and pnpm 11.5.0. The Node major is enforced by `package.json` and `engineStrict` in
-`pnpm-workspace.yaml`; GitHub Actions reads the same requirement.
+Use current Node.js and pnpm releases; versions are not pinned. The only constraint is the Node
+floor `>=26` in `package.json`, enforced by `engineStrict` in `pnpm-workspace.yaml`. GitHub Actions
+uses the newest Node release matching that range and the latest pnpm.
 
 ```bash
 pnpm install --frozen-lockfile

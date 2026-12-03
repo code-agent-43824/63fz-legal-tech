@@ -6,10 +6,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Legal-tech reader and editorial CMS for Russian Federal Law 63-FZ "On Electronic Signature".
 Next.js 16 (App Router) + TypeScript strict + Prisma 6 + PostgreSQL + Tailwind 4. Package manager
-is pnpm (pinned `pnpm@11.5.0`, Node 26 in CI). UI text is in Russian. The app is deployed under a
-configurable base path (`NEXT_PUBLIC_BASE_PATH`, default `/63fz`, baked in at build time;
-standalone output). Never hardcode `/63fz` in code — use `withBasePath()` from
-`src/lib/base-path.ts`. The current placement is a test one, not a permanent domain.
+is pnpm; Node.js and pnpm are not pinned (Node floor `>=26`, CI uses the latest releases). UI text
+is in Russian. The app is deployed under a configurable base path (`NEXT_PUBLIC_BASE_PATH`, default
+`/63fz`, baked in at build time; standalone output). Never hardcode `/63fz` in code — use
+`withBasePath()` from `src/lib/base-path.ts`. The current placement is a test one, not a permanent
+domain.
 
 ## Commands
 
