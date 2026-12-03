@@ -69,7 +69,9 @@ Production database credentials are deliberately split:
 
 A push to `master` deploys to production through CI (job `deploy-production` in
 `.github/workflows/ci.yml`) once every check passed, unless the head commit message contains
-`[skip deploy]`. Commits that do not change the running app (docs only) carry `[skip deploy]`.
+`[skip deploy]`. Commits that do not change the running app (docs only) carry `[skip deploy]`. The
+match is a plain substring over the whole message, body included: a commit that only mentions the
+tag is not deployed either (this happened to `89bf238`, the commit that introduced the pipeline).
 Weekly scheduled and manual (`workflow_dispatch`) runs repeat the checks and never deploy.
 
 What the pipeline does:

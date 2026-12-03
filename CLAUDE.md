@@ -45,7 +45,9 @@ prisma migrate deploy, test, db:ops:check, build. All must pass.
 
 - **A push to `master` deploys to production** (job `deploy-production`) after the checks pass,
   unless the head commit message contains `[skip deploy]`. Put `[skip deploy]` in commits that do
-  not change the running app (docs only). There is no staging: a red `master` is a broken deploy.
+  not change the running app (docs only). The match is a plain substring over the whole message,
+  body included, so never quote the tag in a commit that should deploy. There is no staging: a red
+  `master` is a broken deploy.
 - CI builds the release and `scripts/assemble-release.sh` packs it; on the host
   `scripts/deploy-production.sh` checks the live service, the disk and the migrations, runs a
   canary, switches `current` atomically and rolls back on any failed check.
