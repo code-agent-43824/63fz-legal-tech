@@ -93,6 +93,10 @@ future permanent production domain.
   becomes a separate approved task.
 - Never hardcode the `/63fz` base path in code; use the helpers in `src/lib/base-path.ts`.
 - Do not change stable fragment ID generation without reading `docs/STABLE-ID.md` first.
+- A push to `master` deploys to production through CI after every check passes, unless the head
+  commit message contains `[skip deploy]`; use it for documentation-only commits. The deploy
+  switches releases atomically, rolls back on a failed check, and refuses a release whose
+  migrations are not applied yet: migrations stay manual.
 - Operational procedures (deploy, rollback, backups, migrations, cache invalidation) live in
   `docs/OPERATIONS.md`.
 - Intended audiences, core scenarios, and functional-readiness criteria live in

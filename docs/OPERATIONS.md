@@ -67,29 +67,67 @@ Production database credentials are deliberately split:
 
 ## Deploy
 
-1. CI on `master` must be green (prisma validate, typecheck, lint, tests incl. DB integration,
-   build).
-2. Build the release (`pnpm install --frozen-lockfile && pnpm run build`) and place the standalone
-   output in `releases/<git-sha>`. Build with a current pnpm and the same Node.js
-   (26 or newer) that the systemd unit runs; verify the unit's `ExecStart` resolves to that Node
-   before switching the release.
-3. Preflight the candidate on a free local port before switching:
-   - `GET /63fz` returns HTTP 200;
-   - unauthenticated `GET /63fz/admin` and `/63fz/admin/export/markdown` redirect to
-     `/63fz/admin/login`;
-   - a sampled `/63fz/_next/static/...` asset is served.
-4. Switch the `current` symlink to the new release and restart `63fz-legal-tech.service`.
-5. Verify production:
-   - `https://mescheryakov.pro/63fz` returns HTTP 200 and does **not** contain `DEMO DATA`
-     (its presence means `DATABASE_URL` is missing/broken);
-   - unauthenticated `/63fz/admin` still redirects to login;
-   - `systemctl status 63fz-legal-tech` is active with `NRestarts=0`;
-   - neighbor apps on the host (`/`, `/pdf-signing/`) still return HTTP 200.
+A push to `master` deploys to production through CI (job `deploy-production` in
+`.github/workflows/ci.yml`) once every check passed, unless the head commit message contains
+`[skip deploy]`. Commits that do not change the running app (docs only) carry `[skip deploy]`.
+Weekly scheduled and manual (`workflow_dispatch`) runs repeat the checks and never deploy.
+
+What the pipeline does:
+
+1. The job rebuilds the verified commit with the latest pnpm and Node and packs it with
+   `scripts/assemble-release.sh`: the standalone server, `.next/static`, the deploy scripts, and
+   `scripts/check-database-operations.ts` with `prisma/migrations`. It refuses to package any
+   `.env*` file.
+2. It uploads the archive over SSH to `incoming/`, unpacks it into `releases/.<sha>.staging`, and
+   runs `scripts/deploy-production.sh` from there. That script, under an exclusive `flock`:
+   - logs the Node it will use (`NODE_BIN`, default the shared `/home/openclaw/runtime/node`) and
+     refuses one older than `engines.node`;
+   - runs `scripts/manage-deploy-storage.sh preflight`: removes abandoned staging directories and
+     archives older than an hour, then requires free disk for two copies of the current release
+     plus a 512 MiB reserve (PostgreSQL shares the disk);
+   - checks the running service: its `WorkingDirectory` is `current`, its process runs exactly
+     `NODE_BIN`, and it passes the HTTP checks below. Otherwise it stops and changes nothing;
+   - runs the database preflight from the release with the migration-owner URL from
+     `.env.migrations`. **Migrations stay manual**: if the release carries a migration that is not
+     applied, the deploy stops before switching. Apply it by hand (see Database migrations), then
+     re-run the failed job;
+   - starts the release as a canary on a free loopback port with `.env.production` and checks it;
+   - moves it to `releases/<sha>`, switches `current` atomically, restarts the unit, and checks
+     the local and the public URL, the neighbours that answered before the switch (`/`,
+     `/pdf-signing/`), `ActiveState=active`, `NRestarts=0`, and the Node of the new process.
+     **Any failure after the switch restores the previous release and restarts it.**
+   - prunes with `manage-deploy-storage.sh prune`: keeps the current and the previous release,
+     removes other full-SHA releases it created, and never touches short-SHA releases from manual
+     deploys.
+3. A successful job log ends with `deployed <sha>`. After it, check the public reader yourself.
+
+HTTP checks, used for the live service, the canary, and after the switch: `GET /63fz` returns 200
+and does **not** contain `DEMO DATA` (its presence means `DATABASE_URL` is missing or broken);
+unauthenticated `/63fz/admin` and `/63fz/admin/export/markdown` redirect to `/63fz/admin/login`; a
+`/63fz/_next/static/...` script referenced by the page is served.
+
+The deploy does not install or change the systemd unit or Caddy; those remain manual. Defaults
+(`LOCAL_ORIGIN=http://127.0.0.1:3011`, `PUBLIC_ORIGIN`, `NEIGHBOR_URLS`, `SERVICE_ROOT`,
+`NODE_BIN`, the env file paths, `DEPLOY_DISK_RESERVE_BYTES`) are at the top of the scripts.
+
+Configuration (once, by the owner): GitHub Environment `production` of this repository with
+variables `PRODUCTION_HOST` and `PRODUCTION_USER` (the account that runs the user unit) and secrets
+`PRODUCTION_SSH_KEY` (a dedicated deploy key; its `authorized_keys` entry carries `restrict`) and
+`PRODUCTION_KNOWN_HOSTS` (the exact host key line). Until they are set the job only warns
+"Not deployed" and stays green; a partial set fails the job.
+
+Manual deploy, when CI cannot reach the host: build and pack the commit with
+`pnpm install --frozen-lockfile && pnpm run build && scripts/assemble-release.sh <sha> <dir>`,
+copy the archive to the host, unpack it into `releases/.<sha>.staging`, and run, from the service
+root, `releases/.<sha>.staging/scripts/deploy-production.sh <sha> releases/.<sha>.staging` with
+the full 40-character SHA. It performs the same checks and rollback.
 
 ## Rollback
 
-Switch the `current` symlink back to the previous release directory and restart the service. Do not
-delete old release directories until at least one newer release has been verified in production.
+The deploy rolls back by itself when a check after the switch fails. To roll back by hand, switch
+the `current` symlink back to the previous release directory and restart the service. The deploy
+keeps the previous release; do not delete old release directories until at least one newer release
+has been verified in production.
 Release `64057b4` remains available, but its former Node 22 runtime was retired. Release
 `4fb7e74` was built for the shared Node 24 runtime; releases from 2026-12-03 on require Node 26 or
 newer. The app-specific Node 24.19.0 tree and its `node24.conf` override were removed on

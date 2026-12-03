@@ -5,10 +5,26 @@ on:
   push:
     branches:
       - master
+  schedule:
+    # Weekly run of every check on master, so the audit catches advisories published between
+    # pushes. deploy-production runs only on push.
+    - cron: '41 3 * * 2'
+  # The same checks on demand, e.g. right after a Node upgrade on the server.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Scheduled and manual runs get their own groups: in the push group of master a queued one would
+  # cancel a pending push run, and with it that deploy.
+  group: 63fz-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event_name || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -90,3 +106,89 @@ jobs:
 
       - name: Production build
         run: pnpm run build
+
+  deploy-production:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !contains(github.event.head_commit.message, '[skip deploy]')
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    env:
+      SERVICE_ROOT: /home/openclaw/services/63fz-legal-tech
+
+    steps:
+      # Until the production environment is configured the job only warns, so master stays green.
+      # A partial configuration is an error.
+      - name: Check deploy configuration
+        id: config
+        env:
+          DEPLOY_HOST: ${{ vars.PRODUCTION_HOST }}
+          DEPLOY_USER: ${{ vars.PRODUCTION_USER }}
+          SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          count=0
+          for value in "$DEPLOY_HOST" "$DEPLOY_USER" "$SSH_KEY" "$KNOWN_HOSTS"; do
+            if [[ -n "$value" ]]; then count=$((count + 1)); fi
+          done
+          if (( count == 0 )); then
+            echo "::warning::Not deployed: the production environment has no PRODUCTION_* settings (docs/OPERATIONS.md)."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          elif (( count < 4 )); then
+            echo "::error::The production environment needs PRODUCTION_HOST, PRODUCTION_USER, PRODUCTION_SSH_KEY and PRODUCTION_KNOWN_HOSTS."
+            exit 1
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out verified revision
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        if: steps.config.outputs.configured == 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: latest
+
+      - name: Setup Node
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: package.json
+          check-latest: true
+          cache: pnpm
+
+      # The release runs on the server's Node; the canary in scripts/deploy-production.sh starts it
+      # there before the switch.
+      - name: Build release archive
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+          scripts/assemble-release.sh "${GITHUB_SHA}" "${RUNNER_TEMP}/release"
+
+      - name: Configure pinned production host
+        if: steps.config.outputs.configured == 'true'
+        env:
+          SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          install -d -m 0700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 0600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+
+      - name: Upload and deploy with automatic rollback
+        if: steps.config.outputs.configured == 'true'
+        env:
+          DEPLOY_HOST: ${{ vars.PRODUCTION_HOST }}
+          DEPLOY_USER: ${{ vars.PRODUCTION_USER }}
+        run: |
+          target="${DEPLOY_USER}@${DEPLOY_HOST}"
+          ssh_options=(-o BatchMode=yes -o ServerAliveInterval=30)
+          archive="${RUNNER_TEMP}/release/release-${GITHUB_SHA}.tar.gz"
+          remote_archive="${SERVICE_ROOT}/incoming/release-${GITHUB_SHA}.tar.gz"
+          ssh "${ssh_options[@]}" "$target" "mkdir -p '${SERVICE_ROOT}/incoming' '${SERVICE_ROOT}/releases'"
+          scp "${ssh_options[@]}" "$archive" "${target}:${remote_archive}"
+          ssh "${ssh_options[@]}" "$target" "set -euo pipefail; revision='${GITHUB_SHA}'; archive='${remote_archive}'; stage='${SERVICE_ROOT}/releases/.${GITHUB_SHA}.staging'; trap 'rm -f -- \"\${archive}\"' EXIT; rm -rf -- \"\${stage}\"; mkdir -p -- \"\${stage}\"; tar -xzf \"\${archive}\" -C \"\${stage}\"; \"\${stage}/scripts/deploy-production.sh\" \"\${revision}\" \"\${stage}\""

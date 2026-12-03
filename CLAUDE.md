@@ -41,6 +41,21 @@ pnpm law:import:drafts -- --dry-run # stage non-public ai-assisted editorial dra
 CI (`.github/workflows/ci.yml`) runs: prisma:validate, typecheck, lint, security:audit,
 prisma migrate deploy, test, db:ops:check, build. All must pass.
 
+## Deployment
+
+- **A push to `master` deploys to production** (job `deploy-production`) after the checks pass,
+  unless the head commit message contains `[skip deploy]`. Put `[skip deploy]` in commits that do
+  not change the running app (docs only). There is no staging: a red `master` is a broken deploy.
+- CI builds the release and `scripts/assemble-release.sh` packs it; on the host
+  `scripts/deploy-production.sh` checks the live service, the disk and the migrations, runs a
+  canary, switches `current` atomically and rolls back on any failed check.
+  `tests/deployment-pipeline.test.ts` guards these gates with regexes on the script and workflow
+  source.
+- **Migrations are never applied by the deploy.** A release with an unapplied migration stops
+  before the switch; the operator applies it by hand (`docs/OPERATIONS.md`) and re-runs the job.
+- After a deploy, read the job log (success ends with `deployed <sha>`) and check the public
+  reader and the neighbouring sites.
+
 Prisma client generation is a prerequisite for typecheck/build; the `pretypecheck`/`postinstall`/
 `build` scripts handle it, but if you see missing `@prisma/client` types, run `pnpm run prisma:generate`.
 
