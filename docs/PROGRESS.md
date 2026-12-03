@@ -1,5 +1,30 @@
 # Progress Log
 
+## 2026-12-03. Continuous Deployment From master
+
+- By owner decision the project deploys like `pdf-signing-demo`: a push to `master` that passes
+  every check deploys through the `deploy-production` job in the GitHub Environment `production`,
+  unless the head commit carries `[skip deploy]`. Weekly and manual runs repeat the checks only.
+- `scripts/deploy-production.sh` runs on the host under `flock`: Node floor check, disk preflight,
+  checks of the live unit (`WorkingDirectory`, its Node, HTTP), the database preflight with the
+  migration-owner URL, a canary with `.env.production`, an atomic `current` switch, post-switch
+  checks of the local and public reader, neighbours and unit, automatic rollback, and pruning.
+  Migrations stay manual: a release with an unapplied migration stops before the switch.
+- Differences from `pdf-signing-demo`, on purpose: the release is built in CI and shipped as a
+  standalone archive (`scripts/assemble-release.sh`, ~44 MB) instead of being built on the host,
+  where a full install is ~730 MB on the disk PostgreSQL uses; the deploy does not install the
+  systemd unit, whose exact contents are not in the repository; no code tarball backups, since the
+  previous release directory is kept as the rollback target.
+- Verified locally against a simulated host (disposable PostgreSQL, a stand-in for
+  `systemctl --user`, a short-SHA "manual" release as the starting `current`), including the exact
+  remote command from the workflow: a successful deploy; an unapplied migration stopping the
+  deploy before the switch; a failed public check rolling back to the previous release; pruning
+  keeping current, previous and the manual release; a re-run of the current release pruning
+  nothing. `tests/deployment-pipeline.test.ts` covers the gates and the storage script.
+- Not yet active: the `production` environment needs `PRODUCTION_HOST`, `PRODUCTION_USER`,
+  `PRODUCTION_SSH_KEY` and `PRODUCTION_KNOWN_HOSTS` (see `docs/OPERATIONS.md`). Until then the job
+  warns "Not deployed" and stays green.
+
 ## 2026-12-03. Unpinned Node.js And pnpm
 
 - By owner decision the project follows current Node.js and pnpm releases instead of pinning them.
