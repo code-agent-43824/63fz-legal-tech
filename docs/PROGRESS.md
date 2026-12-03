@@ -21,9 +21,16 @@
   deploy before the switch; a failed public check rolling back to the previous release; pruning
   keeping current, previous and the manual release; a re-run of the current release pruning
   nothing. `tests/deployment-pipeline.test.ts` covers the gates and the storage script.
-- Not yet active: the `production` environment needs `PRODUCTION_HOST`, `PRODUCTION_USER`,
-  `PRODUCTION_SSH_KEY` and `PRODUCTION_KNOWN_HOSTS` (see `docs/OPERATIONS.md`). Until then the job
-  warns "Not deployed" and stays green.
+- The `production` environment got its `PRODUCTION_*` settings from the deploying agent: host and
+  user as in `pdf-signing-demo`, a new dedicated key (`restrict`) and the host's own ed25519 key.
+- First CI deploy: re-run of run `47135516471` (attempt 2) deployed `af31869` on Node 26.14.0.
+  Disk preflight: 1,066,135,552 bytes free, 782,999,552 required. Database preflight PASS with
+  7/7 migrations; canary, local and public reader, `/` and `/pdf-signing/` checked; `current`
+  switched from the manual release `4fb7e74`, which stays as the rollback target. An external
+  check afterwards: reader 200 without `DEMO DATA`, article 13 focus 200, admin and export 307 to
+  the login, static asset 200, neighbours 200.
+- The disk margin is thin (about 280 MB above the requirement); if the preflight starts failing,
+  free space on the host rather than lowering the reserve.
 
 ## 2026-12-03. Unpinned Node.js And pnpm
 
