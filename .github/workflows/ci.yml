@@ -38,6 +38,8 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version-file: package.json
+          # Without this the runner's cached Node is used whenever it satisfies the range.
+          check-latest: true
           cache: pnpm
 
       - name: Install dependencies
