@@ -15,8 +15,9 @@ This runbook is reconstructed from the deployment records in `docs/PROGRESS.md`;
 - Releases live in `/home/openclaw/services/63fz-legal-tech/releases/<git-sha>`; the unit runs the
   `/home/openclaw/services/63fz-legal-tech/current` symlink (*verify on host*).
 - The unit uses the shared `/home/openclaw/runtime/node/bin/node` and sets `PATH` to the same
-  runtime's `bin` directory. On 2026-10-26 the shared link resolved to `/opt/nodejs/v24.22.1`.
-  Check the live target and `/proc/<MainPID>/exe` before changing the shared runtime.
+  runtime's `bin` directory. On 2026-10-26 the shared link resolved to `/opt/nodejs/v24.22.1`;
+  the project requires Node.js 26 since 2026-12-03, and the owner reports Node 26 is now on the
+  host. Check the live target and `/proc/<MainPID>/exe` before changing the shared runtime.
 - Database: PostgreSQL 18 on the same host. Runtime and migration ownership are separated as
   described below.
 
@@ -68,8 +69,8 @@ Production database credentials are deliberately split:
 1. CI on `master` must be green (prisma validate, typecheck, lint, tests incl. DB integration,
    build).
 2. Build the release (`pnpm install --frozen-lockfile && pnpm run build`) and place the standalone
-   output in `releases/<git-sha>`. Use Node.js 24 for both build and the systemd runtime; verify
-   the unit's `ExecStart` resolves to Node 24 before switching the release.
+   output in `releases/<git-sha>`. Use Node.js 26 for both build and the systemd runtime; verify
+   the unit's `ExecStart` resolves to Node 26 before switching the release.
 3. Preflight the candidate on a free local port before switching:
    - `GET /63fz` returns HTTP 200;
    - unauthenticated `GET /63fz/admin` and `/63fz/admin/export/markdown` redirect to
@@ -87,8 +88,8 @@ Production database credentials are deliberately split:
 
 Switch the `current` symlink back to the previous release directory and restart the service. Do not
 delete old release directories until at least one newer release has been verified in production.
-Release `64057b4` remains available, but its former Node 22 runtime was retired. The current
-release `4fb7e74` uses the shared Node 24 runtime. The app-specific Node 24.19.0 tree and its
+Release `64057b4` remains available, but its former Node 22 runtime was retired. Release
+`4fb7e74` was built for the shared Node 24 runtime; releases from 2026-12-03 on require Node 26. The app-specific Node 24.19.0 tree and its
 `node24.conf` override were removed on 2026-10-26. A code rollback must use a release compatible
 with the shared runtime; do not rely on either removed binary or the removed override.
 

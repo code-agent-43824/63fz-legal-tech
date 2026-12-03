@@ -20,3 +20,7 @@ allowBuilds:
   prisma: true
   sharp: true
   unrs-resolver: true
+
+# Refuse to install on a Node.js outside package.json "engines". pnpm 11 ignores engine-strict in
+# .npmrc, so the setting has to live here.
+engineStrict: true
