@@ -5,8 +5,13 @@ overrides:
   postcss: 8.5.26
   # deepmerge-ts <8.0.0 is an advisory reached through @prisma/client > prisma > @prisma/config.
   deepmerge-ts: 8.0.2
-  # sharp <0.35.4 contains vulnerable libheif builds reached through next.
-  sharp: 0.35.4
+  # sharp <0.35.5 contains vulnerable libheif and librsvg builds reached through next.
+  sharp: 0.35.6
+  # source-map-js <1.2.2 has an event-loop DoS advisory reached through next > postcss.
+  source-map-js: 1.3.0
+  # effect <3.22.1 has a ReDoS advisory reached through @prisma/client > prisma > @prisma/config,
+  # which pins effect 3.21.0 exactly.
+  effect: 3.22.6
 
 allowBuilds:
   '@prisma/client': true
