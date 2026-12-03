@@ -1,5 +1,32 @@
 # Progress Log
 
+## 2026-12-03. Node.js 26 Requirement And Dependency Advisories
+
+- CI on `master` had been red since `1083d26` (2026-10-26): the production audit reported 20
+  advisories, 3 critical, in `next` 16.3.5 (RCE in the image optimizer, `next/og` and `use cache`;
+  SSRF; Server Actions DoS), `sharp` 0.35.4 (pinned by our own override), `source-map-js` and the
+  `effect` version pinned by `@prisma/config`. The production release runs the same Next.js.
+  Updated `next` and `eslint-config-next` to 16.4.6, the `sharp` override to 0.35.6, and added
+  exact overrides `source-map-js` 1.3.0 and `effect` 3.22.6. `pnpm audit --prod` is clean.
+- The owner reports Node.js 26 on the host. The project now requires `>=26 <27`; `@types/node`
+  follows. Tailwind 4.3.0 -> 4.3.5 removes a Node 26 `module.register()` deprecation warning
+  (DEP0205) from the build; the generated stylesheet differs only by equivalent simplifications
+  (`calc(var(--spacing) * 1)` -> `var(--spacing)`, `var(--x,)` -> `var(--x, )`).
+- Found while checking the engine guard: pnpm 11 ignores `engine-strict` in `.npmrc`, so Node 24
+  installs went through with a warning since 2026-09-29. Moved it to `engineStrict: true` in
+  `pnpm-workspace.yaml`; a frozen install on Node 24 now fails with `ERR_PNPM_UNSUPPORTED_ENGINE`.
+- Verified locally on Node 26.14.0 (official archive, SHA-256 checked against `SHASUMS256.txt`):
+  frozen install, Prisma validation, typecheck, lint, 111 tests including the DB integration test
+  against a disposable PostgreSQL 16, `prisma migrate deploy` (7/7), the CI `db:ops:check`
+  preflight (`PASS`), production build, and a standalone preflight: reader 200, admin and export
+  307 to login, static asset 200.
+
+Deployment status:
+
+- Not deployed from this session: it has no SSH access to the host. Deploy per
+  `docs/OPERATIONS.md` after CI is green on `master`, first confirming that the shared runtime link
+  and `/proc/<MainPID>/exe` resolve to Node 26. No migrations.
+
 ## 2026-10-26. Shared Node.js runtime
 
 - Removed the user-systemd `node24.conf` override so the existing base unit uses the shared
