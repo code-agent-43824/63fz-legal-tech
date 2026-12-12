@@ -14,6 +14,7 @@ import {
   changeFilterQueryName,
   resolveAnchorPageTarget,
   type ChangeFilters,
+  type MissingNode,
   type ReaderPagination,
   type ReaderView,
   type ReaderViewMode,
@@ -553,6 +554,12 @@ export function LawReader({ view }: { view: ReaderView }) {
               pagination={view.pagination}
             />
           </>
+        ) : view.missingNode ? (
+          <MissingNodeNotice
+            missing={view.missingNode}
+            onOpenArticle={(stableId) => replaceUrl("focus", stableId)}
+            onShowAll={() => replaceUrl("feed", null)}
+          />
         ) : (
           <div className="rounded-md border border-slate-200 bg-white p-8 text-sm text-slate-600">
             {hasChangeFilters
@@ -573,6 +580,51 @@ function asideClass(isOpen: boolean) {
   const desktop =
     "lg:sticky lg:inset-auto lg:top-[4.5rem] lg:z-auto lg:w-auto lg:max-w-none lg:translate-x-0 lg:rounded-md lg:border lg:shadow-none lg:max-h-[calc(100vh-5.5rem)]";
   return `min-w-0 ${mobile} ${desktop}`;
+}
+
+// Shown instead of an empty focus view when the edition has no such node, so a reader who switched
+// editions does not take the article for an empty one (found 2026-12-12).
+function MissingNodeNotice({
+  missing,
+  onOpenArticle,
+  onShowAll,
+}: {
+  missing: MissingNode;
+  onOpenArticle: (stableId: string) => void;
+  onShowAll: () => void;
+}) {
+  const { article } = missing;
+  const message = !article
+    ? "Выбранного фрагмента в этой редакции нет."
+    : missing.isArticle
+      ? `Статьи ${article.number} в этой редакции нет.`
+      : article.existsInVersion
+        ? `Выбранного фрагмента статьи ${article.number} в этой редакции нет.`
+        : `Статьи ${article.number} в этой редакции нет.`;
+
+  return (
+    <div className="rounded-md border border-amber-200 bg-amber-50 p-6 text-sm text-amber-950">
+      <p>{message}</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {article && !missing.isArticle && article.existsInVersion ? (
+          <button
+            className="rounded-md border border-amber-300 bg-white px-3 py-1.5 font-medium hover:bg-amber-100"
+            onClick={() => onOpenArticle(article.stableId)}
+            type="button"
+          >
+            Открыть статью {article.number}
+          </button>
+        ) : null}
+        <button
+          className="rounded-md border border-amber-300 bg-white px-3 py-1.5 font-medium hover:bg-amber-100"
+          onClick={onShowAll}
+          type="button"
+        >
+          Показать весь закон
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function FeedPagination({

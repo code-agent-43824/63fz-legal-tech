@@ -220,6 +220,46 @@ test("the published/missing explanation filter is applied server-side", () => {
   );
 });
 
+// Found 2026-12-12: switching to the 2011 edition while focused on article 17.1, which did not exist
+// yet, showed "this node has no text to display" as if the article were empty.
+test("focus on an article the edition lacks reports it as missing", () => {
+  const view = buildReaderView(
+    makeReaderData(),
+    parseReaderQuery({ mode: "focus", node: "63fz.article_17_1" }),
+  );
+
+  assert.deepEqual(view.fragments, []);
+  assert.deepEqual(view.missingNode, {
+    stableId: "63fz.article_17_1",
+    isArticle: true,
+    article: { stableId: "63fz.article_17_1", number: "17.1", existsInVersion: false },
+  });
+});
+
+test("focus on a missing part of an existing article points back to the article", () => {
+  const view = buildReaderView(
+    makeReaderData(),
+    parseReaderQuery({ mode: "focus", node: "63fz.article_13.part_9" }),
+  );
+
+  assert.deepEqual(view.missingNode, {
+    stableId: "63fz.article_13.part_9",
+    isArticle: false,
+    article: { stableId: "63fz.article_13", number: "13", existsInVersion: true },
+  });
+});
+
+test("a node the edition has, or the feed, never reports a missing node", () => {
+  const data = makeReaderData();
+
+  assert.equal(
+    buildReaderView(data, parseReaderQuery({ mode: "focus", node: "63fz.article_13" })).missingNode,
+    null,
+  );
+  assert.equal(buildReaderView(data, parseReaderQuery({ node: "63fz.article_17_1" })).missingNode, null);
+  assert.equal(buildReaderView(data, parseReaderQuery({ mode: "focus" })).missingNode, null);
+});
+
 test("search runs over the whole law even while focused on one article", () => {
   const view = buildReaderView(
     makeReaderData(),

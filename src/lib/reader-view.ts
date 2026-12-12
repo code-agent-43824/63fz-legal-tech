@@ -55,6 +55,17 @@ export type ReaderPagination = {
   totalFragments: number;
 };
 
+/**
+ * A focused node that the selected edition does not contain — typically after switching editions
+ * while focused on an article that was introduced later or repealed earlier. `article` names the
+ * article the node belongs to, when its id says so, and whether that article exists in this edition.
+ */
+export type MissingNode = {
+  stableId: string;
+  isArticle: boolean;
+  article: { stableId: string; number: string; existsInVersion: boolean } | null;
+};
+
 /** What the client component receives: the same snapshot minus the fragments it never renders. */
 export type ReaderView = Omit<ReaderData, "fragments"> & {
   fragments: ReaderFragment[];
@@ -67,6 +78,8 @@ export type ReaderView = Omit<ReaderData, "fragments"> & {
   filters: ChangeFilters;
   hasChangeFilters: boolean;
   pagination: ReaderPagination | null;
+  /** Set when focus mode asks for a node this edition does not have. */
+  missingNode: MissingNode | null;
 };
 
 type RawSearchParams = Record<string, string | string[] | undefined>;
@@ -125,6 +138,33 @@ export function buildReaderView(readerData: ReaderData, query: ReaderQuery): Rea
     filters: query.filters,
     hasChangeFilters: hasActiveChangeFilters(query.filters, query.selectedChangeId),
     pagination,
+    missingNode:
+      query.mode === "focus" && query.node ? findMissingNode(readerData, query.node) : null,
+  };
+}
+
+function findMissingNode(readerData: ReaderData, stableId: string): MissingNode | null {
+  const present =
+    readerData.toc.some((item) => item.stableId === stableId) ||
+    readerData.fragments.some((fragment) => isSameOrDescendant(fragment, stableId));
+  if (present) {
+    return null;
+  }
+
+  const number = getArticleNumber(stableId);
+  const articleStableId = stableId.split(".").slice(0, 2).join(".");
+  return {
+    stableId,
+    isArticle: Boolean(number) && articleStableId === stableId,
+    article: number
+      ? {
+          stableId: articleStableId,
+          number,
+          existsInVersion: readerData.fragments.some((fragment) =>
+            isSameOrDescendant(fragment, articleStableId),
+          ),
+        }
+      : null,
   };
 }
 
