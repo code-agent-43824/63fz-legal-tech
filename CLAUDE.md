@@ -86,7 +86,8 @@ integration test against a disposable database), db:ops:check and build.
   server compares on reads. A new write path that changes public reader content must invalidate
   it. Cross-process invalidation depends on the unit's `PrivateTmp=no` (`docs/OPERATIONS.md`).
 - **Without `DATABASE_URL` the app serves clearly marked DEMO DATA**, so builds stay deterministic.
-  On production, `DEMO DATA` in the page means the database connection is broken.
+  On production, `DEMO DATA` in the page means `DATABASE_URL` is missing or the database holds no
+  public 63-FZ version with fragments; a database that does not answer gives an error page instead.
 - **The DB integration test destroys and recreates the `63fz` law.** Point
   `INTEGRATION_DATABASE_URL` only at a disposable database.
 - **Missing `@prisma/client` types** mean the client was not generated: `pnpm run prisma:generate`.
