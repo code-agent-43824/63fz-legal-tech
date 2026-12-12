@@ -1,5 +1,22 @@
 # Progress Log
 
+## 2026-12-12. Переход документации на свод правил — план
+
+Решение владельца: проект работает по своду `code-agent-43824/coding-rules` (`AGENTS.md`), всё
+пушится прямо в `master`, документация переводится на русский.
+
+Намерение:
+
+- [x] Свод установлен: `AGENTS.md` и импорт `@AGENTS.md` в `CLAUDE.md` (`6cd48f2`).
+- [ ] Разложить документацию по шести документам §2: `docs/ROADMAP.md`, `docs/PLAN.md`,
+  `docs/STATUS.md`, `docs/WORKLOG.md` (бывший `PROGRESS.md`), `docs/JOURNAL.md`, `HANDOFF.md`;
+  незавершённое из `docs/HANDOFF-*.md` перенести, сами файлы убрать.
+- [ ] Перевести документацию на русский (§10): `README.md`, `docs/*`, README черновиков.
+- [ ] Дополнить `CLAUDE.md` разделами из приложения свода: зафиксированные решения, отступления,
+  что проверяет владелец, версии; убрать пересказ правил и раскладку файлов.
+
+Код приложения не меняется; все коммиты с пометкой пропуска деплоя.
+
 ## 2026-12-03. Continuous Deployment From master
 
 - By owner decision the project deploys like `pdf-signing-demo`: a push to `master` that passes
