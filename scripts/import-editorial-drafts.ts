@@ -10,7 +10,7 @@
 //
 // AI-assisted drafts stay invisible to readers until a responsible expert reviews, corrects, and
 // publishes them through the admin workflow, which requires the factual/source/scope/version
-// confirmations defined in docs/PLAN.md point 15.
+// confirmations defined in docs/ROADMAP.md point 15.
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";

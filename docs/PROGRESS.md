@@ -8,7 +8,7 @@
 Намерение:
 
 - [x] Свод установлен: `AGENTS.md` и импорт `@AGENTS.md` в `CLAUDE.md` (`6cd48f2`).
-- [ ] Разложить документацию по шести документам §2: `docs/ROADMAP.md`, `docs/PLAN.md`,
+- [~] Разложить документацию по шести документам §2 (сделано всё, кроме `WORKLOG.md`): `docs/ROADMAP.md`, `docs/PLAN.md`,
   `docs/STATUS.md`, `docs/WORKLOG.md` (бывший `PROGRESS.md`), `docs/JOURNAL.md`, `HANDOFF.md`;
   незавершённое из `docs/HANDOFF-*.md` перенести, сами файлы убрать.
 - [ ] Перевести документацию на русский (§10): `README.md`, `docs/*`, README черновиков.

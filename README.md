@@ -171,5 +171,9 @@ the current OS temp directory. Invalid paths fall back to the safe default marke
 ## Documentation
 
 - [Product Use Definition](docs/PRODUCT-USE.md)
-- [Development Roadmap](docs/PLAN.md)
+- [Development Roadmap](docs/ROADMAP.md)
+- [Current Stage Plan](docs/PLAN.md)
+- [Project Status](docs/STATUS.md)
+- [Knowledge Journal](docs/JOURNAL.md)
+- [Handoff](HANDOFF.md)
 - [Progress Log](docs/PROGRESS.md)

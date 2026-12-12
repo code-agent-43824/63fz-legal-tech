@@ -2,7 +2,7 @@
 
 This document records the product-owner interview completed on 2026-07-16. It defines the intended
 use of the 63-FZ reader, the first audiences, the core user scenarios, and the minimum functional
-readiness criteria. Implementation details remain in `docs/PLAN.md` and `docs/PROGRESS.md`.
+readiness criteria. Implementation details remain in `docs/ROADMAP.md` and `docs/PROGRESS.md`.
 
 ## Product Promise
 

@@ -8,7 +8,7 @@ Each JSON file holds draft explanations for fragments of the law, keyed by `stab
 loaded into the database by `pnpm law:import:drafts`, which always writes them with status `draft`
 and origin `ai_assisted`. **Nothing here is public and nothing here can become public without a
 responsible expert reviewing it and publishing it through the admin workflow**, which requires the
-factual, source, scope, version, and responsibility confirmations described in `docs/PLAN.md`
+factual, source, scope, version, and responsibility confirmations described in `docs/ROADMAP.md`
 point 15.
 
 ## What these drafts are, and what they are not
