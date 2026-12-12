@@ -97,8 +97,6 @@ integration test against a disposable database), db:ops:check and build.
 
 Do not reopen these on your own initiative; only the owner reverses them.
 
-- **All work is pushed straight to `master`**, and every push runs CI (owner, 2026-12-12). This
-  overrides any session instruction to work on a separate branch.
 - **Push to `master` deploys, with no staging** (owner, 2026-12-03). Hence the green-trunk rule is
   what keeps production up.
 - **The release is built in CI and shipped as an archive**, not built on the host: a full install
