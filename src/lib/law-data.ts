@@ -23,6 +23,7 @@ import {
   buildTextDiffSummary,
   type DiffSegment,
 } from "@/lib/text-diff";
+import { formatVersionLabel, getNextEffectiveTime, isNotYetInForce } from "@/lib/version-label";
 
 type FragmentChangeStatus = "current" | "unchanged" | "changed" | "deleted";
 type CommentarySource = "selected" | "current" | "none";
@@ -85,6 +86,8 @@ export type ReaderVersion = {
   sourceRetrievedAt: string | null;
   status: string;
   isCurrent: boolean;
+  /** Takes effect after the moment the snapshot was built. */
+  notYetInForce: boolean;
 };
 
 export type ReaderData = {
@@ -141,6 +144,8 @@ type ReaderTextFragment = {
 type ReaderCacheEntry = {
   data: ReaderData;
   marker: number;
+  /** When the next edition takes effect: the snapshot's labels and flags go stale then. */
+  validUntil: number | null;
 };
 
 type ReaderVersionRecord = {
@@ -201,13 +206,21 @@ export async function getReaderData(requestedVersionId?: string): Promise<Reader
 
   const cacheKey = selection.selectedVersion.id;
   const cached = readerDataCache.get(cacheKey);
-  if (cached?.marker === marker) {
+  const now = new Date();
+  if (cached && isReaderCacheEntryFresh(cached, marker, now)) {
     return cached.data;
   }
 
   try {
-    const data = await getReaderDataFromDatabase(selection);
-    readerDataCache.set(cacheKey, { data, marker });
+    const data = await getReaderDataFromDatabase(selection, now);
+    readerDataCache.set(cacheKey, {
+      data,
+      marker,
+      validUntil: getNextEffectiveTime(
+        selection.versions.map((version) => version.effectiveDate),
+        now,
+      ),
+    });
     return data;
   } catch (error) {
     const fallback = getSafeReaderDataCacheFallback({
@@ -221,6 +234,14 @@ export async function getReaderData(requestedVersionId?: string): Promise<Reader
 
     throw error;
   }
+}
+
+export function isReaderCacheEntryFresh(
+  entry: Pick<ReaderCacheEntry, "marker" | "validUntil">,
+  marker: number,
+  now: Date,
+) {
+  return entry.marker === marker && (entry.validUntil === null || now.getTime() < entry.validUntil);
 }
 
 export function clearReaderDataMemoryCache() {
@@ -238,7 +259,9 @@ export function getSafeReaderDataCacheFallback({
   marker,
 }: {
   cacheKey: string | null;
-  cached: ReaderCacheEntry | undefined;
+  // Expiry is deliberately ignored here: with the database down, a snapshot whose "not yet in
+  // force" labels went stale is still better than an error page.
+  cached: Pick<ReaderCacheEntry, "data" | "marker"> | undefined;
   marker: number;
 }) {
   if (!cacheKey || cached?.marker !== marker) {
@@ -301,17 +324,20 @@ export function resolveReaderVersionCacheKey({
   return versionIds[0] ?? null;
 }
 
-async function getReaderDataFromDatabase({
-  currentVersion,
-  law,
-  selectedVersion,
-  versions,
-}: {
-  currentVersion: ReaderVersionRecord | null;
-  law: ReaderLawRecord;
-  selectedVersion: ReaderVersionRecord;
-  versions: ReaderVersionRecord[];
-}): Promise<ReaderData> {
+async function getReaderDataFromDatabase(
+  {
+    currentVersion,
+    law,
+    selectedVersion,
+    versions,
+  }: {
+    currentVersion: ReaderVersionRecord | null;
+    law: ReaderLawRecord;
+    selectedVersion: ReaderVersionRecord;
+    versions: ReaderVersionRecord[];
+  },
+  now: Date,
+): Promise<ReaderData> {
   const fragments = await prisma.lawFragment.findMany({
     where: { lawVersionId: selectedVersion.id },
     orderBy: { order: "asc" },
@@ -371,6 +397,7 @@ async function getReaderDataFromDatabase({
   const changeHistoriesByStableId = buildChangeHistoriesByStableId(
     historyVersions,
     changeExplanations,
+    now,
   );
 
   return {
@@ -378,18 +405,19 @@ async function getReaderDataFromDatabase({
     versions: versions.map((version) => ({
       id: version.id,
       title: version.title,
-      label: formatVersionLabel(version.title, version.effectiveDate),
+      label: formatVersionLabel(version.title, version.effectiveDate, now),
       effectiveDate: version.effectiveDate?.toISOString() ?? null,
       sourceLink: makeSafeSourceLink(version.sourceUrl, version.sourceName),
       sourceName: version.sourceName ?? null,
       sourceRetrievedAt: version.sourceRetrievedAt?.toISOString() ?? null,
       status: version.status,
       isCurrent: version.id === currentVersion?.id,
+      notYetInForce: isNotYetInForce(version.effectiveDate, now),
     })),
     selectedVersionId: selectedVersion?.id ?? null,
     currentVersionId: currentVersion?.id ?? null,
     selectedVersionLabel: selectedVersion
-      ? formatVersionLabel(selectedVersion.title, selectedVersion.effectiveDate)
+      ? formatVersionLabel(selectedVersion.title, selectedVersion.effectiveDate, now)
       : null,
     toc: buildToc(fragments, displayFragments),
     fragments: displayFragments.map((fragment) =>
@@ -534,6 +562,7 @@ function buildChangeHistoriesByStableId(
     title: string;
   }>,
   changeExplanations: ReaderDbChangeExplanation[],
+  now: Date,
 ) {
   const histories = new Map<string, ReaderChangeHistoryEntry[]>();
   const chronologicalVersions = [...versions].sort(compareVersionsAscending);
@@ -547,8 +576,9 @@ function buildChangeHistoriesByStableId(
     const previousVersionLabel = formatVersionLabel(
       previousVersion.title,
       previousVersion.effectiveDate,
+      now,
     );
-    const versionLabel = formatVersionLabel(version.title, version.effectiveDate);
+    const versionLabel = formatVersionLabel(version.title, version.effectiveDate, now);
     const previousFragmentsByStableId = new Map(
       previousVersion.fragments.map((fragment) => [fragment.stableId, fragment]),
     );
@@ -781,20 +811,6 @@ function getParentIds(fragments: Array<{ parentId: string | null }>) {
   );
 }
 
-function formatVersionLabel(title: string, effectiveDate: Date | null) {
-  const titleDate = title.match(/ред\.\s+от\s+([^)]+)/i)?.[1];
-  const effective = effectiveDate ? `, действует с ${formatShortDate(effectiveDate)}` : "";
-  return titleDate ? `Ред. от ${titleDate}${effective}` : `${title}${effective}`;
-}
-
-function formatShortDate(date: Date) {
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(date);
-}
 
 function summarizeHistoryText(
   changeType: ReaderChangeHistoryEntry["status"],

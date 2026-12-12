@@ -403,12 +403,24 @@ export function LawReader({ view }: { view: ReaderView }) {
             <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               Сравнение с текущей редакцией
             </h2>
-            <div className="mt-2 grid grid-cols-2 gap-2 text-center text-[11px] text-slate-600 md:grid-cols-4">
-              <VersionStat label="Без изменений" value={view.changeSummary.unchanged} />
-              <VersionStat label="Изменено" value={view.changeSummary.changed} />
-              <VersionStat label="Введено" value={view.changeSummary.introduced} />
-              <VersionStat label="Удалено" value={view.changeSummary.deleted} />
-            </div>
+            {/* The counts are taken from the selected edition towards the current one. For an
+                edition not yet in force the change runs the other way: what the current edition
+                lacks is being introduced, what only the current edition has is being removed. */}
+            {selectedVersion?.notYetInForce ? (
+              <div className="mt-2 grid grid-cols-2 gap-2 text-center text-[11px] text-slate-600 md:grid-cols-4">
+                <VersionStat label="Без изменений" value={view.changeSummary.unchanged} />
+                <VersionStat label="Изменяется" value={view.changeSummary.changed} />
+                <VersionStat label="Вводится" value={view.changeSummary.deleted} />
+                <VersionStat label="Исключается" value={view.changeSummary.introduced} />
+              </div>
+            ) : (
+              <div className="mt-2 grid grid-cols-2 gap-2 text-center text-[11px] text-slate-600 md:grid-cols-4">
+                <VersionStat label="Без изменений" value={view.changeSummary.unchanged} />
+                <VersionStat label="Изменено" value={view.changeSummary.changed} />
+                <VersionStat label="Введено" value={view.changeSummary.introduced} />
+                <VersionStat label="Удалено" value={view.changeSummary.deleted} />
+              </div>
+            )}
           </div>
         ) : null}
 
@@ -544,6 +556,7 @@ export function LawReader({ view }: { view: ReaderView }) {
                   changeHref={getChangeHref}
                   fragment={fragment}
                   key={fragment.id}
+                  notYetInForce={Boolean(selectedVersion?.notYetInForce)}
                   permalink={getFragmentPermalink(fragment)}
                   selectedChangeId={selectedChangeId}
                 />
@@ -927,6 +940,7 @@ function ReaderMetadata({
   selectedVersion: ReaderVersion | null;
 }) {
   const isCurrent = Boolean(selectedVersion?.isCurrent);
+  const notYetInForce = Boolean(selectedVersion?.notYetInForce);
   const effectiveDate = formatDate(selectedVersion?.effectiveDate);
   const checkedAt = formatDateTime(selectedVersion?.sourceRetrievedAt);
 
@@ -935,15 +949,24 @@ function ReaderMetadata({
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-            isCurrent ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-900"
+            isCurrent
+              ? "bg-emerald-100 text-emerald-900"
+              : notYetInForce
+                ? "bg-sky-100 text-sky-900"
+                : "bg-amber-100 text-amber-900"
           }`}
         >
           <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-          {isCurrent ? "Текущая редакция" : "Историческая редакция"}
+          {isCurrent
+            ? "Текущая редакция"
+            : notYetInForce
+              ? "Не вступила в силу"
+              : "Историческая редакция"}
         </span>
         {effectiveDate ? (
           <span className="wrap-anywhere">
-            действует с <span className="font-medium text-slate-900">{effectiveDate}</span>
+            {notYetInForce ? "вступает в силу" : "действует с"}{" "}
+            <span className="font-medium text-slate-900">{effectiveDate}</span>
           </span>
         ) : (
           <span className="wrap-anywhere">дата вступления не указана</span>
@@ -1051,6 +1074,7 @@ function TocTreeNode({
 function FragmentArticle({
   changeHref,
   fragment,
+  notYetInForce,
   permalink,
   selectedChangeId,
 }: {
@@ -1059,6 +1083,8 @@ function FragmentArticle({
     entry: ReaderFragment["changeHistory"][number],
   ) => string;
   fragment: ReaderFragment;
+  /** The selected edition takes effect later than now. */
+  notYetInForce: boolean;
   /** Base-path-prefixed link that opens this fragment on its feed page, in this edition. */
   permalink: string;
   selectedChangeId: string;
@@ -1074,7 +1100,7 @@ function FragmentArticle({
       <section className={lawTextSectionClass(hasAside)}>
         <div className="group flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-2">
           <h2 className={fragmentTitleClass(fragment.type)}>{fragment.title}</h2>
-          <ChangeBadge status={fragment.changeStatus} />
+          <ChangeBadge notYetInForce={notYetInForce} status={fragment.changeStatus} />
           <AnchorCopyButton
             anchor={fragment.id}
             permalink={permalink}
@@ -1353,17 +1379,22 @@ function SourceLinks({ links }: { links: ReaderFragment["changeHistory"][number]
   );
 }
 
-function ChangeBadge({ status }: { status: ReaderFragment["changeStatus"] }) {
+function ChangeBadge({
+  notYetInForce,
+  status,
+}: {
+  notYetInForce: boolean;
+  status: ReaderFragment["changeStatus"];
+}) {
   if (status === "current") {
     return null;
   }
 
-  const labels: Record<ReaderFragment["changeStatus"], string> = {
-    changed: "изменено",
-    current: "",
-    deleted: "удалено в текущей",
-    unchanged: "без изменений",
-  };
+  // "deleted" means the current edition lacks the fragment: removed later for a past edition,
+  // being introduced for an edition not yet in force.
+  const labels: Record<ReaderFragment["changeStatus"], string> = notYetInForce
+    ? { changed: "изменяется", current: "", deleted: "вводится", unchanged: "без изменений" }
+    : { changed: "изменено", current: "", deleted: "удалено в текущей", unchanged: "без изменений" };
   const classes: Record<ReaderFragment["changeStatus"], string> = {
     changed: "border-amber-300 bg-amber-50 text-amber-900",
     current: "",

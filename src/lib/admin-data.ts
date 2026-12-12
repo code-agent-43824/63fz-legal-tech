@@ -9,6 +9,7 @@ import {
 } from "@/lib/law-version-order";
 import { PUBLIC_LAW_SLUG, PUBLIC_VERSION_STATUSES } from "@/lib/law-scope";
 import { buildFullTextSnippet, buildTextDiffSummary } from "@/lib/text-diff";
+import { formatVersionLabel } from "@/lib/version-label";
 
 export type AdminFragmentListItem = {
   id: string;
@@ -293,6 +294,7 @@ export async function getAdminChangeTransitions(
     explanations.map((explanation) => [transitionKey(explanation), explanation]),
   );
   const transitions: AdminChangeTransition[] = [];
+  const now = new Date();
 
   for (let index = 1; index < versions.length; index += 1) {
     const previousVersion = versions[index - 1];
@@ -300,8 +302,9 @@ export async function getAdminChangeTransitions(
     const previousVersionLabel = formatVersionLabel(
       previousVersion.title,
       previousVersion.effectiveDate,
+      now,
     );
-    const versionLabel = formatVersionLabel(version.title, version.effectiveDate);
+    const versionLabel = formatVersionLabel(version.title, version.effectiveDate, now);
     const previousFragmentsByStableId = new Map(
       previousVersion.fragments.map((fragment) => [fragment.stableId, fragment]),
     );
@@ -443,20 +446,6 @@ function getArticleNumber(stableId: string) {
   return match?.[1].replace("_", ".") ?? null;
 }
 
-function formatVersionLabel(title: string, effectiveDate: Date | null) {
-  const titleDate = title.match(/ред\.\s+от\s+([^)]+)/i)?.[1];
-  const effective = effectiveDate ? `, действует с ${formatShortDate(effectiveDate)}` : "";
-  return titleDate ? `Ред. от ${titleDate}${effective}` : `${title}${effective}`;
-}
-
-function formatShortDate(date: Date) {
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(date);
-}
 
 function removeAggregateArticleDuplicates(transitions: AdminChangeTransition[]) {
   return transitions.filter((transition) => {

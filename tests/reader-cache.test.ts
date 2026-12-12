@@ -12,6 +12,7 @@ import {
 } from "../src/lib/reader-cache";
 import {
   getSafeReaderDataCacheFallback,
+  isReaderCacheEntryFresh,
   resolveReaderVersionCacheKey,
   type ReaderData,
 } from "../src/lib/law-data";
@@ -209,3 +210,24 @@ function readerData(selectedVersionId: string): ReaderData {
     },
   };
 }
+
+test("a cached reader snapshot expires when the next edition takes effect", () => {
+  const takesEffect = Date.parse("2027-03-01T00:00:00.000Z");
+
+  assert.equal(
+    isReaderCacheEntryFresh({ marker: 5, validUntil: takesEffect }, 5, new Date("2027-02-28T23:59:59.000Z")),
+    true,
+  );
+  assert.equal(
+    isReaderCacheEntryFresh({ marker: 5, validUntil: takesEffect }, 5, new Date("2027-03-01T00:00:00.000Z")),
+    false,
+  );
+  assert.equal(
+    isReaderCacheEntryFresh({ marker: 5, validUntil: null }, 5, new Date("2030-01-01T00:00:00.000Z")),
+    true,
+  );
+  assert.equal(
+    isReaderCacheEntryFresh({ marker: 5, validUntil: null }, 6, new Date("2026-12-12T00:00:00.000Z")),
+    false,
+  );
+});

@@ -3,6 +3,7 @@ import { PUBLIC_LAW_SLUG, PUBLIC_VERSION_STATUSES } from "@/lib/law-scope";
 import { PUBLIC_READER_STATUSES } from "@/lib/publication-policy";
 import { prisma } from "@/lib/prisma";
 import { makeSafeSourceLink, parseSafeSourceLinks } from "@/lib/source-links";
+import { formatVersionLabel } from "@/lib/version-label";
 
 export type MarkdownExportFragment = {
   stableId: string;
@@ -131,6 +132,7 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
     string,
     MarkdownExportFragment["changeExplanations"]
   >();
+  const now = new Date();
 
   for (const explanation of changeExplanations) {
     const current = changeExplanationsByStableId.get(explanation.stableId) ?? [];
@@ -138,8 +140,13 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
       fromVersionLabel: formatVersionLabel(
         explanation.fromVersion.title,
         explanation.fromVersion.effectiveDate,
+        now,
       ),
-      toVersionLabel: formatVersionLabel(explanation.toVersion.title, explanation.toVersion.effectiveDate),
+      toVersionLabel: formatVersionLabel(
+        explanation.toVersion.title,
+        explanation.toVersion.effectiveDate,
+        now,
+      ),
       reason: explanation.reason,
       purpose: explanation.purpose,
       practicalMeaning: explanation.practicalMeaning,
@@ -152,7 +159,7 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
 
   return {
     lawTitle: law.title,
-    versionLabel: formatVersionLabel(selectedVersion.title, selectedVersion.effectiveDate),
+    versionLabel: formatVersionLabel(selectedVersion.title, selectedVersion.effectiveDate, now),
     versionId: selectedVersion.id,
     isCurrent: selectedVersion.id === law.currentVersionId,
     effectiveDate: formatDate(selectedVersion.effectiveDate),
@@ -313,11 +320,6 @@ function removeAggregateArticleFragments(fragments: DbFragment[]) {
   });
 }
 
-function formatVersionLabel(title: string, effectiveDate: Date | null) {
-  const titleDate = title.match(/ред\.\s+от\s+([^)]+)/i)?.[1];
-  const effective = effectiveDate ? `, действует с ${formatDate(effectiveDate)}` : "";
-  return titleDate ? `Ред. от ${titleDate}${effective}` : `${title}${effective}`;
-}
 
 function formatDate(date: Date | null) {
   if (!date) {

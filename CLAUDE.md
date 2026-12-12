@@ -85,6 +85,11 @@ integration test against a disposable database), db:ops:check and build.
 - **The reader cache is in-process**, invalidated across processes by a marker file whose mtime the
   server compares on reads. A new write path that changes public reader content must invalidate
   it. Cross-process invalidation depends on the unit's `PrivateTmp=no` (`docs/OPERATIONS.md`).
+  A snapshot also expires when the next edition takes effect: "not yet in force" labels and flags
+  are computed when it is built (`src/lib/version-label.ts`).
+- **An edition takes effect by its date, not by import.** The importer refuses `--set-current` for
+  an edition whose effective date is ahead, and such an edition does not become current on its
+  own when the date comes: the operator re-runs the importer with `--set-current` then.
 - **Without `DATABASE_URL` the app serves clearly marked DEMO DATA**, so builds stay deterministic.
   On production, `DEMO DATA` in the page means `DATABASE_URL` is missing or the database holds no
   public 63-FZ version with fragments; a database that does not answer gives an error page instead.
