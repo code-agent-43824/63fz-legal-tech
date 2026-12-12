@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ReaderFragment, ReaderTocItem, ReaderVersion } from "@/lib/law-data";
@@ -1298,13 +1298,10 @@ function DiffSegments({
   return (
     <>
       {segments.map((segment, index) => (
-        <span
-          className={segment.changed ? changedClass : undefined}
-          key={`${segment.text}-${index}`}
-        >
+        <Fragment key={`${segment.text}-${index}`}>
           {index > 0 ? " " : ""}
-          {segment.text}
-        </span>
+          <span className={segment.changed ? changedClass : undefined}>{segment.text}</span>
+        </Fragment>
       ))}
     </>
   );
