@@ -597,9 +597,11 @@ function buildChangeHistoriesByStableId(
         beforeSegments: snippets.beforeSegments,
         afterSegments: snippets.afterSegments,
         hasPublishedExplanation: Boolean(explanation),
-        reason: explanation?.reason?.trim() || defaultReason(changeType),
-        purpose: explanation?.purpose?.trim() || defaultPurpose(changeType),
-        practicalMeaning: explanation?.practicalMeaning?.trim() || defaultPracticalMeaning(changeType),
+        // Empty when no explanation is published: the reader shows its own "not filled in" label.
+        // Placeholder text in the data was searchable and crowded real hits out (2026-12-12).
+        reason: explanation?.reason?.trim() ?? "",
+        purpose: explanation?.purpose?.trim() ?? "",
+        practicalMeaning: explanation?.practicalMeaning?.trim() ?? "",
         sourceLinks: parseSafeSourceLinks(explanation?.sourceLinks),
       });
       histories.set(stableId, entries);
@@ -795,33 +797,6 @@ function summarizeHistoryText(
     beforeSegments: [],
     afterSegments: [],
   };
-}
-
-function defaultReason(changeType: ReaderChangeHistoryEntry["status"]) {
-  const labels: Record<ReaderChangeHistoryEntry["status"], string> = {
-    changed: "Пояснение причины изменения: пока не заполнено.",
-    deleted: "Пояснение причины исключения: пока не заполнено.",
-    introduced: "Пояснение причины введения: пока не заполнено.",
-  };
-  return labels[changeType];
-}
-
-function defaultPurpose(changeType: ReaderChangeHistoryEntry["status"]) {
-  const labels: Record<ReaderChangeHistoryEntry["status"], string> = {
-    changed: "Цель изменения: пока не заполнено.",
-    deleted: "Цель исключения: пока не заполнено.",
-    introduced: "Цель введения: пока не заполнено.",
-  };
-  return labels[changeType];
-}
-
-function defaultPracticalMeaning(changeType: ReaderChangeHistoryEntry["status"]) {
-  const labels: Record<ReaderChangeHistoryEntry["status"], string> = {
-    changed: "Практический смысл: пока не заполнено.",
-    deleted: "Практический смысл исключения: пока не заполнено.",
-    introduced: "Практический смысл введения: пока не заполнено.",
-  };
-  return labels[changeType];
 }
 
 function buildToc(

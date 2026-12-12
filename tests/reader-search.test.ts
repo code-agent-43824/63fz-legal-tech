@@ -1,22 +1,67 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import type { ReaderData } from "../src/lib/law-data";
-import { buildReaderSearchResults } from "../src/lib/reader-search";
+import type { ReaderFragment } from "../src/lib/law-data";
+import { buildReaderSearchResults, MAX_SEARCH_RESULTS } from "../src/lib/reader-search";
 
 test("searches public law text, editorial blocks, and change history", () => {
   const readerData = makeReaderData();
 
-  assert.equal(buildReaderSearchResults(readerData, "нотариальной").at(0)?.kind, "law-text");
-  assert.equal(buildReaderSearchResults(readerData, "простое объяснение").at(0)?.kind, "editorial");
-  assert.equal(buildReaderSearchResults(readerData, "457-ФЗ").at(0)?.kind, "change-history");
+  assert.equal(buildReaderSearchResults(readerData, "нотариальной").results.at(0)?.kind, "law-text");
+  assert.equal(
+    buildReaderSearchResults(readerData, "простое объяснение").results.at(0)?.kind,
+    "editorial",
+  );
+  assert.equal(buildReaderSearchResults(readerData, "457-ФЗ").results.at(0)?.kind, "change-history");
 });
 
 test("does not return results for short or absent queries", () => {
   const readerData = makeReaderData();
 
-  assert.deepEqual(buildReaderSearchResults(readerData, "н"), []);
-  assert.deepEqual(buildReaderSearchResults(readerData, "нет такого текста"), []);
+  assert.deepEqual(buildReaderSearchResults(readerData, "н"), { results: [], total: 0 });
+  assert.deepEqual(buildReaderSearchResults(readerData, "нет такого текста"), {
+    results: [],
+    total: 0,
+  });
+});
+
+// Found 2026-12-12: history entries of early articles filled the 50-result cap, so the only match
+// in the law text, in a later article, never appeared.
+test("law text hits come first even when history hits precede them in the law", () => {
+  const base = makeReaderData().fragments[0];
+  const historyEntry = base.changeHistory[0];
+  const early: ReaderFragment[] = Array.from({ length: 60 }, (_, index) => ({
+    ...base,
+    id: `early-${index}`,
+    stableId: `63fz.article_1.part_${index + 1}`,
+    text: "Текст без совпадения.",
+    blocks: [],
+    changeHistory: [{ ...historyEntry, changeId: `c${index}`, reason: "Практический пример." }],
+  }));
+  const late: ReaderFragment = {
+    ...base,
+    id: "late",
+    stableId: "63fz.article_12.part_1",
+    text: "обеспечивают практическую невозможность вычисления ключа",
+    blocks: [],
+    changeHistory: [],
+  };
+  const readerData = { ...makeReaderData(), fragments: [...early, late] };
+
+  const { results, total } = buildReaderSearchResults(readerData, "практическ");
+
+  assert.equal(results[0].stableId, "63fz.article_12.part_1");
+  assert.equal(results[0].kind, "law-text");
+  assert.equal(results.length, MAX_SEARCH_RESULTS);
+  assert.equal(total, 61, "the total counts every hit, not just the ones shown");
+});
+
+test("the reader data carries no placeholder text for search to match", () => {
+  const source = readFileSync("src/lib/law-data.ts", "utf8");
+
+  assert.doesNotMatch(source, /пока не заполнено/);
 });
 
 function makeReaderData(): ReaderData {

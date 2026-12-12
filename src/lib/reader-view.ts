@@ -59,6 +59,8 @@ export type ReaderPagination = {
 export type ReaderView = Omit<ReaderData, "fragments"> & {
   fragments: ReaderFragment[];
   searchResults: ReaderSearchResult[];
+  /** How many hits the search had in all; `searchResults` holds at most the first of them. */
+  searchTotal: number;
   mode: ReaderViewMode;
   selectedStableId: string | null;
   selectedChangeId: string;
@@ -88,6 +90,9 @@ export function parseReaderQuery(params: RawSearchParams): ReaderQuery {
 }
 
 export function buildReaderView(readerData: ReaderData, query: ReaderQuery): ReaderView {
+  // Search deliberately runs over the whole snapshot, not the narrowed view: a reader searching
+  // while focused on one article still expects hits from the rest of the law.
+  const search = buildReaderSearchResults(readerData, query.search);
   const selectedStableId = query.node ?? getDefaultNodeStableId(readerData.toc);
   const visibleFragments = selectVisibleFragments(readerData, selectedStableId, query.mode);
   const filtered = filterFragmentsByChangeFilters(
@@ -112,9 +117,8 @@ export function buildReaderView(readerData: ReaderData, query: ReaderQuery): Rea
     toc: readerData.toc,
     changeSummary: readerData.changeSummary,
     fragments,
-    // Search deliberately runs over the whole snapshot, not the narrowed view: a reader searching
-    // while focused on one article still expects hits from the rest of the law.
-    searchResults: buildReaderSearchResults(readerData, query.search),
+    searchResults: search.results,
+    searchTotal: search.total,
     mode: query.mode,
     selectedStableId,
     selectedChangeId: query.selectedChangeId,

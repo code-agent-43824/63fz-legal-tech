@@ -450,6 +450,7 @@ export function LawReader({ view }: { view: ReaderView }) {
           resultHref={getSearchResultHref}
           results={searchResults}
           searchQuery={searchQuery}
+          total={view.searchTotal}
         />
 
         <ChangeFilterPanel
@@ -644,6 +645,7 @@ function ReaderSearch({
   resultHref,
   results,
   searchQuery,
+  total,
 }: {
   onClear: () => void;
   onNavigate: () => void;
@@ -651,6 +653,7 @@ function ReaderSearch({
   resultHref: (result: ReaderSearchResult) => string;
   results: ReaderSearchResult[];
   searchQuery: string;
+  total: number;
 }) {
   const hasCommittedQuery = searchQuery.trim().length > 0;
   const hasSearchableQuery = searchQuery.trim().length >= 2;
@@ -679,7 +682,7 @@ function ReaderSearch({
           <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
             <span>
               {hasSearchableQuery
-                ? `Найдено: ${results.length}`
+                ? formatSearchCount(results.length, total)
                 : "Минимум 2 символа"}
             </span>
             <button
@@ -832,6 +835,10 @@ function ChangeFilterPanel({
       </div>
     </section>
   );
+}
+
+function formatSearchCount(shown: number, total: number) {
+  return total > shown ? `Найдено: ${total}, показаны первые ${shown}` : `Найдено: ${total}`;
 }
 
 function searchKindLabel(kind: ReaderSearchResult["kind"]) {
@@ -1176,15 +1183,15 @@ function ChangeHistory({
             <div className="mt-3 grid min-w-0 gap-2 text-xs leading-5 text-slate-600">
               <p className="wrap-anywhere">
                 <span className="font-semibold text-slate-900">Причина: </span>
-                {entry.reason}
+                {entry.reason || defaultReason(entry.status)}
               </p>
               <p className="wrap-anywhere">
                 <span className="font-semibold text-slate-900">Цель: </span>
-                {entry.purpose}
+                {entry.purpose || defaultPurpose(entry.status)}
               </p>
               <p className="wrap-anywhere">
                 <span className="font-semibold text-slate-900">Практический смысл: </span>
-                {entry.practicalMeaning}
+                {entry.practicalMeaning || defaultPracticalMeaning(entry.status)}
               </p>
               {entry.sourceLinks.length > 0 ? (
                 <div>
@@ -1303,6 +1310,37 @@ function ChangeBadge({ status }: { status: ReaderFragment["changeStatus"] }) {
       {labels[status]}
     </span>
   );
+}
+
+type HistoryStatus = ReaderFragment["changeHistory"][number]["status"];
+
+// Shown when a transition has no published explanation. They live here, not in the reader data, so
+// they are neither shipped once per entry nor matched by search.
+function defaultReason(changeType: HistoryStatus) {
+  const labels: Record<HistoryStatus, string> = {
+    changed: "Пояснение причины изменения: пока не заполнено.",
+    deleted: "Пояснение причины исключения: пока не заполнено.",
+    introduced: "Пояснение причины введения: пока не заполнено.",
+  };
+  return labels[changeType];
+}
+
+function defaultPurpose(changeType: HistoryStatus) {
+  const labels: Record<HistoryStatus, string> = {
+    changed: "Цель изменения: пока не заполнено.",
+    deleted: "Цель исключения: пока не заполнено.",
+    introduced: "Цель введения: пока не заполнено.",
+  };
+  return labels[changeType];
+}
+
+function defaultPracticalMeaning(changeType: HistoryStatus) {
+  const labels: Record<HistoryStatus, string> = {
+    changed: "Практический смысл: пока не заполнено.",
+    deleted: "Практический смысл исключения: пока не заполнено.",
+    introduced: "Практический смысл введения: пока не заполнено.",
+  };
+  return labels[changeType];
 }
 
 function formatHistoryStatus(status: ReaderFragment["changeHistory"][number]["status"]) {

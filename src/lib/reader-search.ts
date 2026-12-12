@@ -10,30 +10,39 @@ export type ReaderSearchResult = {
   kind: "law-text" | "editorial" | "change-history";
 };
 
-const MAX_RESULTS = 50;
+export const MAX_SEARCH_RESULTS = 50;
 const MAX_EXCERPT_LENGTH = 180;
+
+export type ReaderSearchOutcome = {
+  /** At most `MAX_SEARCH_RESULTS` hits: law text first, then editorial blocks, then history. */
+  results: ReaderSearchResult[];
+  /** Every hit, so the reader can say the list was cut short. */
+  total: number;
+};
 
 export function buildReaderSearchResults(
   readerData: ReaderData,
   rawQuery: string,
-): ReaderSearchResult[] {
+): ReaderSearchOutcome {
   const query = normalizeSearchText(rawQuery);
   if (query.length < 2) {
-    return [];
+    return { results: [], total: 0 };
   }
 
-  const results: ReaderSearchResult[] = [];
+  // Grouped by kind rather than interleaved by fragment: the law text is what a reader searches for,
+  // and history hits from early articles used to fill the cap before a later article's text was
+  // reached (found 2026-12-12).
+  const lawText: ReaderSearchResult[] = [];
+  const editorial: ReaderSearchResult[] = [];
+  const history: ReaderSearchResult[] = [];
   for (const fragment of readerData.fragments) {
-    pushLawTextResult(results, fragment, query);
-    pushEditorialResults(results, fragment, query);
-    pushChangeHistoryResults(results, fragment, query);
-
-    if (results.length >= MAX_RESULTS) {
-      break;
-    }
+    pushLawTextResult(lawText, fragment, query);
+    pushEditorialResults(editorial, fragment, query);
+    pushChangeHistoryResults(history, fragment, query);
   }
 
-  return results.slice(0, MAX_RESULTS);
+  const all = [...lawText, ...editorial, ...history];
+  return { results: all.slice(0, MAX_SEARCH_RESULTS), total: all.length };
 }
 
 export function normalizeSearchText(value: string) {

@@ -237,6 +237,7 @@ test("a short query returns no search results", () => {
   const view = buildReaderView(makeReaderData(), parseReaderQuery({ q: "п" }));
 
   assert.deepEqual(view.searchResults, []);
+  assert.equal(view.searchTotal, 0);
 });
 
 test("the table of contents and version data are passed through untouched", () => {
