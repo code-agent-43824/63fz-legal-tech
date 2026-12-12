@@ -330,18 +330,11 @@ async function getReaderDataFromDatabase({
           include: fragmentInclude,
         })
       : fragments;
-  const parentIds = getParentIds(fragments);
   const stableIdsById = new Map(fragments.map((fragment) => [fragment.id, fragment.stableId]));
   const currentFragmentsByStableId = new Map(
     currentFragments.map((fragment) => [fragment.stableId, fragment]),
   );
-  const displayFragments = fragments.filter((fragment) => {
-    if (!fragment.text.trim()) {
-      return false;
-    }
-
-    return fragment.type !== "article" || !parentIds.has(fragment.id);
-  });
+  const displayFragments = selectDisplayFragments(fragments);
   const displayStableIds = displayFragments.map((fragment) => fragment.stableId);
   const [historyVersions, changeExplanations] = await Promise.all([
     prisma.lawVersion.findMany({
@@ -409,10 +402,15 @@ async function getReaderDataFromDatabase({
         stableIdsById,
       }),
     ),
-    changeSummary: summarizeChanges(displayFragments, currentFragmentsByStableId, {
-      currentVersionId: currentVersion?.id ?? null,
-      selectedVersionId: selectedVersion?.id ?? null,
-    }),
+    changeSummary: summarizeChanges(
+      displayFragments,
+      currentFragmentsByStableId,
+      countIntroducedDisplayFragments(displayFragments, currentFragments),
+      {
+        currentVersionId: currentVersion?.id ?? null,
+        selectedVersionId: selectedVersion?.id ?? null,
+      },
+    ),
   };
 }
 
@@ -721,6 +719,7 @@ function hasAnyCommentary(fragment: ReaderDbFragment) {
 function summarizeChanges(
   fragments: ReaderDbFragment[],
   currentFragmentsByStableId: Map<string, ReaderDbFragment>,
+  introduced: number,
   versions: { currentVersionId: string | null; selectedVersionId: string | null },
 ) {
   if (!versions.currentVersionId || versions.selectedVersionId === versions.currentVersionId) {
@@ -732,7 +731,6 @@ function summarizeChanges(
     };
   }
 
-  const selectedStableIds = new Set(fragments.map((fragment) => fragment.stableId));
   return fragments.reduce(
     (summary, fragment) => {
       const currentFragment = currentFragmentsByStableId.get(fragment.stableId) ?? null;
@@ -742,15 +740,37 @@ function summarizeChanges(
       }
       return summary;
     },
-    {
-      introduced: Array.from(currentFragmentsByStableId.keys()).filter(
-        (stableId) => !selectedStableIds.has(stableId),
-      ).length,
-      unchanged: 0,
-      changed: 0,
-      deleted: 0,
-    },
+    { introduced, unchanged: 0, changed: 0, deleted: 0 },
   );
+}
+
+/**
+ * The fragments a reader sees: those with text, minus article rows that only group their parts.
+ * Exported for the change summary test.
+ */
+export function selectDisplayFragments<
+  T extends { id: string; parentId: string | null; text: string; type: string },
+>(fragments: T[]): T[] {
+  const parentIds = getParentIds(fragments);
+  return fragments.filter(
+    (fragment) =>
+      fragment.text.trim().length > 0 && (fragment.type !== "article" || !parentIds.has(fragment.id)),
+  );
+}
+
+/**
+ * "Introduced" counts fragments the reader would see in the current edition and not in the selected
+ * one. Counting every current row also counted article rows that only group their parts: 199
+ * instead of 170 for the 2011 edition on production (found 2026-12-12).
+ */
+export function countIntroducedDisplayFragments(
+  selectedDisplay: Array<{ stableId: string }>,
+  currentFragments: Array<{ id: string; parentId: string | null; stableId: string; text: string; type: string }>,
+) {
+  const selectedStableIds = new Set(selectedDisplay.map((fragment) => fragment.stableId));
+  return selectDisplayFragments(currentFragments).filter(
+    (fragment) => !selectedStableIds.has(fragment.stableId),
+  ).length;
 }
 
 function getParentIds(fragments: Array<{ parentId: string | null }>) {
