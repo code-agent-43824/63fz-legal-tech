@@ -321,3 +321,95 @@ test(
     }
   },
 );
+
+// Kept in this file on purpose: test files run in parallel, and every integration test destroys
+// and recreates the same `63fz` law in the one disposable database.
+test(
+  "integration: re-import refuses to delete a fragment that carries editorial content",
+  {
+    skip: integrationDatabaseUrl
+      ? false
+      : "set INTEGRATION_DATABASE_URL to a disposable migrated database to run",
+  },
+  async () => {
+    process.env.DATABASE_URL = integrationDatabaseUrl;
+    const { PrismaClient } = await import("@prisma/client");
+    const { PUBLIC_LAW_SLUG } = await import("../src/lib/law-scope");
+    const importer = await import("../scripts/import-63fz");
+    const prisma = new PrismaClient();
+    const versionId = "63fz-revision-2025-07-31-integration";
+    const metadata = { effectiveDate: "2026-03-01", revisionDate: "2025-07-31" };
+    const source = (noteClass: string) => `
+<html><body>
+  <div id="js-revisions-status">Редакция от 31.07.2025</div>
+  <div id="js-doc-text-content-part">
+    <p>ФЕДЕРАЛЬНЫЙ ЗАКОН
+ОБ ЭЛЕКТРОННОЙ ПОДПИСИ</p>
+    <h3>Статья 17.3. Использование подписи предпринимателем</h3>
+    <p class="dt-p">Первый абзац статьи.</p>
+    <p class="${noteClass}">До 31.08.2024 представитель ИП может подписываться КЭП (примечание источника).</p>
+  </div>
+</body></html>`;
+    const write = (noteClass: string) =>
+      importer.writeParsedLaw(importer.parseLawHtml(source(noteClass), metadata), {
+        htmlSha256: "integration",
+        retrievedAt: "2026-12-12T00:00:00.000Z",
+        setCurrent: false,
+        sourceUrl: "https://normativ.kontur.ru/document?moduleId=1&documentId=1",
+        textSha256: "integration",
+        versionId,
+      });
+    const noteStableId = "63fz.article_17_3.paragraph_2";
+
+    await prisma.law.deleteMany({ where: { slug: PUBLIC_LAW_SLUG } });
+    try {
+      // The old parser read the note as a paragraph; an explanation was attached to it.
+      await write("dt-p");
+      const noteFragment = await prisma.lawFragment.findUniqueOrThrow({
+        where: { lawVersionId_stableId: { lawVersionId: versionId, stableId: noteStableId } },
+      });
+      const firstParagraph = await prisma.lawFragment.findUniqueOrThrow({
+        where: {
+          lawVersionId_stableId: {
+            lawVersionId: versionId,
+            stableId: "63fz.article_17_3.paragraph_1",
+          },
+        },
+      });
+      await prisma.plainExplanation.create({
+        data: { fragmentId: noteFragment.id, text: "Пояснение к примечанию источника." },
+      });
+
+      await assert.rejects(
+        write("dt-n"),
+        /Import stopped: removing these fragments from 63fz-revision-2025-07-31-integration would delete or orphan editorial content[\s\S]*- 63fz\.article_17_3\.paragraph_2: 1 plain explanations/,
+      );
+      assert.equal(await prisma.plainExplanation.count({ where: { fragmentId: noteFragment.id } }), 1);
+      assert.equal(
+        await prisma.lawFragment.count({ where: { lawVersionId: versionId, stableId: noteStableId } }),
+        1,
+      );
+
+      // Once the explanation is gone, the re-import removes the note and keeps the real paragraph.
+      await prisma.plainExplanation.deleteMany({ where: { fragmentId: noteFragment.id } });
+      await write("dt-n");
+      assert.equal(
+        await prisma.lawFragment.count({ where: { lawVersionId: versionId, stableId: noteStableId } }),
+        0,
+      );
+      const keptParagraph = await prisma.lawFragment.findUniqueOrThrow({
+        where: {
+          lawVersionId_stableId: {
+            lawVersionId: versionId,
+            stableId: "63fz.article_17_3.paragraph_1",
+          },
+        },
+      });
+      assert.equal(keptParagraph.id, firstParagraph.id);
+      assert.equal(keptParagraph.text, "Первый абзац статьи.");
+    } finally {
+      await prisma.law.deleteMany({ where: { slug: PUBLIC_LAW_SLUG } });
+      await prisma.$disconnect();
+    }
+  },
+);

@@ -51,6 +51,10 @@ type ParsedLaw = {
   fullText: string;
   revisionDate: string;
   effectiveDate: string;
+  /** Source editorial notes left out of the law text (see isSourceNote). */
+  sourceNotesSkipped: number;
+  /** Source elements with text that the parser does not know how to place; each is a warning. */
+  unexpectedElements: string[];
 };
 
 type ImportReport = {
@@ -67,6 +71,7 @@ type ImportReport = {
   articleNumbers: string[];
   reconstructionSha256: string;
   reconstructionMatchesFullText: boolean;
+  sourceNotesSkipped: number;
   warnings: string[];
   comparison: {
     added: number;
@@ -114,6 +119,7 @@ async function main() {
     articleNumbers: parsed.articles.map((article) => article.number ?? article.stableId),
     reconstructionSha256,
     reconstructionMatchesFullText: reconstructedFullText === parsed.fullText,
+    sourceNotesSkipped: parsed.sourceNotesSkipped,
     warnings,
     comparison,
   };
@@ -222,7 +228,11 @@ function requireValue(args: string[], index: number, arg: string) {
   return value;
 }
 
-export function validateCurrentConfirmation(options: CliOptions, versionId: string) {
+export function validateCurrentConfirmation(
+  options: CliOptions,
+  versionId: string,
+  now: Date = new Date(),
+) {
   if (!options.setCurrent) {
     return;
   }
@@ -230,6 +240,20 @@ export function validateCurrentConfirmation(options: CliOptions, versionId: stri
   if (options.confirmSetCurrent !== versionId) {
     throw new Error(
       `Changing currentVersionId requires --confirm-set-current ${versionId}`,
+    );
+  }
+
+  // The current edition is the one in force: an edition that takes effect later is imported
+  // without --set-current and made current by a new run once its effective date has come.
+  const effectiveAt = /^\d{4}-\d{2}-\d{2}$/.test(options.effectiveDate)
+    ? Date.parse(`${options.effectiveDate}T00:00:00.000Z`)
+    : Number.NaN;
+  if (Number.isNaN(effectiveAt)) {
+    throw new Error(`Invalid --effective-date ${options.effectiveDate}: expected YYYY-MM-DD`);
+  }
+  if (effectiveAt > now.getTime()) {
+    throw new Error(
+      `Refusing to make ${versionId} current: it takes effect on ${options.effectiveDate}`,
     );
   }
 }
@@ -284,6 +308,8 @@ export function parseLawHtml(
   let currentPart: ParsedBlock | null = null;
   let paragraphIndex = 0;
   let articleChildIndex = 0;
+  let sourceNotesSkipped = 0;
+  const unexpectedElements: string[] = [];
 
   for (const node of content.childNodes) {
     if (!(node instanceof HTMLElement)) {
@@ -293,6 +319,11 @@ export function parseLawHtml(
     const tagName = node.rawTagName.toLowerCase();
     const text = cleanElementText(node);
     if (!text) {
+      continue;
+    }
+
+    if (isSourceNote(node)) {
+      sourceNotesSkipped += 1;
       continue;
     }
 
@@ -313,52 +344,57 @@ export function parseLawHtml(
       continue;
     }
 
-    if (tagName === "p" || tagName === "h2") {
-      currentArticle.text = appendParagraph(currentArticle.text, text);
-      articleChildIndex += 1;
+    if (tagName !== "p" && tagName !== "h2") {
+      unexpectedElements.push(
+        `<${tagName}${node.classNames ? ` class="${node.classNames}"` : ""}> in ${currentArticle.title}: ${text.slice(0, 120)}`,
+      );
+      continue;
+    }
 
-      const marker = extractMarker(node);
-      const childOrder = currentArticle.order + articleChildIndex;
-      if (node.classNames.includes("dt-m1") && marker) {
-        currentPart = createChildBlock({
-          article: currentArticle,
-          marker,
-          text,
-          type: "part",
-          order: childOrder,
-        });
-        detailedFragments.push(currentPart);
-        continue;
-      }
+    currentArticle.text = appendParagraph(currentArticle.text, text);
+    articleChildIndex += 1;
 
-      if (node.classNames.includes("dt-m2") && marker) {
-        detailedFragments.push(
-          createChildBlock({
-            article: currentArticle,
-            marker,
-            text,
-            type: "point",
-            order: childOrder,
-            parentStableId: currentPart?.stableId ?? currentArticle.stableId,
-            parentTitle: currentPart?.title,
-          }),
-        );
-        continue;
-      }
+    const marker = extractMarker(node);
+    const childOrder = currentArticle.order + articleChildIndex;
+    if (node.classNames.includes("dt-m1") && marker) {
+      currentPart = createChildBlock({
+        article: currentArticle,
+        marker,
+        text,
+        type: "part",
+        order: childOrder,
+      });
+      detailedFragments.push(currentPart);
+      continue;
+    }
 
-      paragraphIndex += 1;
+    if (node.classNames.includes("dt-m2") && marker) {
       detailedFragments.push(
         createChildBlock({
           article: currentArticle,
-          marker: `${paragraphIndex}`,
+          marker,
           text,
-          type: "paragraph",
+          type: "point",
           order: childOrder,
           parentStableId: currentPart?.stableId ?? currentArticle.stableId,
           parentTitle: currentPart?.title,
         }),
       );
+      continue;
     }
+
+    paragraphIndex += 1;
+    detailedFragments.push(
+      createChildBlock({
+        article: currentArticle,
+        marker: `${paragraphIndex}`,
+        text,
+        type: "paragraph",
+        order: childOrder,
+        parentStableId: currentPart?.stableId ?? currentArticle.stableId,
+        parentTitle: currentPart?.title,
+      }),
+    );
   }
 
   const preambleText = preambleLines.join("\n");
@@ -383,7 +419,24 @@ export function parseLawHtml(
     fullText,
     revisionDate: metadata.revisionDate,
     effectiveDate: metadata.effectiveDate,
+    sourceNotesSkipped,
+    unexpectedElements,
   };
+}
+
+/**
+ * Kontur's consolidated text carries its own editorial notes between the paragraphs of the law:
+ * `p.dt-n` (transitional remarks such as "До 31.08.2023 допускается…", "В электронном документе
+ * нумерация пунктов соответствует внесенным изменениям") and `div.dt-nw` ("Статья 17.1 действует с
+ * 01.03.2022…"). They are not law text. The class is matched exactly: `classNames` is a string, and
+ * "dt-n" is a substring of the law-text classes "dt-nf" and "dt-nff".
+ */
+function isSourceNote(element: HTMLElement) {
+  const tagName = element.rawTagName.toLowerCase();
+  return (
+    (tagName === "p" && element.classList.contains("dt-n")) ||
+    (tagName === "div" && element.classList.contains("dt-nw"))
+  );
 }
 
 function createArticleBlock(title: string, articleIndex: number): ParsedBlock {
@@ -554,6 +607,10 @@ export function validateParsedLaw(parsed: ParsedLaw) {
     );
   }
 
+  for (const element of parsed.unexpectedElements) {
+    warnings.push(`Source element not imported: ${element}`);
+  }
+
   for (const article of parsed.articles) {
     if (article.text.length < 20) {
       warnings.push(`Article ${article.number} has suspiciously short text.`);
@@ -647,6 +704,7 @@ function formatReport(report: ImportReport, writeMode: boolean) {
 - Normalized law text SHA-256: ${report.textSha256}
 - Detailed reconstruction SHA-256: ${report.reconstructionSha256}
 - Detailed reconstruction matches normalized text: ${report.reconstructionMatchesFullText ? "yes" : "no"}
+- Source editorial notes left out of the law text: ${report.sourceNotesSkipped}
 - Fragment count: ${report.fragmentCount}
 - Article count: ${report.articleCount}
 - Type counts: ${formatTypeCounts(report.typeCounts)}
@@ -766,7 +824,7 @@ async function createDatabaseBackup({
   return backupPath;
 }
 
-async function writeParsedLaw(
+export async function writeParsedLaw(
   parsed: ParsedLaw,
   source: {
     setCurrent: boolean;
@@ -931,6 +989,49 @@ async function writeParsedLaw(
         fragmentIdsByStableId.set(fragment.stableId, fragmentRecord.id);
       }
 
+      // Fragments the new parse no longer has are deleted. Editorial rows hang off them by a
+      // cascading foreign key (explanations, expert comments, issues, proposed revisions) or by
+      // stableId string (change explanations, change feedback), so deleting would silently destroy
+      // or orphan them: stop the whole transaction instead and let the operator move them first.
+      const staleFragments = await tx.lawFragment.findMany({
+        where: { lawVersionId: version.id, stableId: { notIn: writtenStableIds } },
+        select: {
+          stableId: true,
+          _count: {
+            select: {
+              expertComments: true,
+              issues: true,
+              plainExplanations: true,
+              proposedRevisions: true,
+            },
+          },
+        },
+      });
+      if (staleFragments.length > 0) {
+        const linkedToThisVersion = {
+          stableId: { in: staleFragments.map((fragment) => fragment.stableId) },
+          OR: [{ fromVersionId: version.id }, { toVersionId: version.id }],
+        };
+        const changeExplanations = await tx.fragmentChangeExplanation.findMany({
+          where: linkedToThisVersion,
+          select: { stableId: true },
+        });
+        const changeFeedback = await tx.changeFeedback.findMany({
+          where: linkedToThisVersion,
+          select: { stableId: true },
+        });
+        const blockers = listEditorialContentOnRemovedFragments({
+          changeExplanations,
+          changeFeedback,
+          staleFragments,
+        });
+        if (blockers.length > 0) {
+          throw new Error(
+            `Import stopped: removing these fragments from ${version.id} would delete or orphan editorial content; move or remove it first:\n${blockers.join("\n")}`,
+          );
+        }
+      }
+
       await tx.lawFragment.deleteMany({
         where: {
           lawVersionId: version.id,
@@ -964,6 +1065,42 @@ async function writeParsedLaw(
   } finally {
     await prisma.$disconnect();
   }
+}
+
+export function listEditorialContentOnRemovedFragments({
+  changeExplanations,
+  changeFeedback,
+  staleFragments,
+}: {
+  changeExplanations: Array<{ stableId: string }>;
+  changeFeedback: Array<{ stableId: string }>;
+  staleFragments: Array<{
+    stableId: string;
+    _count: {
+      expertComments: number;
+      issues: number;
+      plainExplanations: number;
+      proposedRevisions: number;
+    };
+  }>;
+}) {
+  const countBy = (rows: Array<{ stableId: string }>, stableId: string) =>
+    rows.filter((row) => row.stableId === stableId).length;
+
+  return staleFragments.flatMap((fragment) => {
+    const counts: Array<[string, number]> = [
+      ["plain explanations", fragment._count.plainExplanations],
+      ["expert comments", fragment._count.expertComments],
+      ["issues", fragment._count.issues],
+      ["proposed revisions", fragment._count.proposedRevisions],
+      ["change explanations", countBy(changeExplanations, fragment.stableId)],
+      ["change feedback", countBy(changeFeedback, fragment.stableId)],
+    ];
+    const present = counts.filter(([, count]) => count > 0);
+    return present.length === 0
+      ? []
+      : [`- ${fragment.stableId}: ${present.map(([label, count]) => `${count} ${label}`).join(", ")}`];
+  });
 }
 
 function formatRuDate(value: string) {
