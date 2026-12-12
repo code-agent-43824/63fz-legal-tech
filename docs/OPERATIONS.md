@@ -1,7 +1,7 @@
 # Operations Runbook
 
 Deployment, backup, migration, and cache-invalidation procedures for the current test placement.
-This runbook is reconstructed from the deployment records in `docs/PROGRESS.md`; items marked
+This runbook is reconstructed from the deployment records in `docs/WORKLOG.md`; items marked
 *verify on host* should be confirmed against the real server before being relied on.
 
 ## Environment overview
@@ -175,7 +175,7 @@ Before every schema change:
 8. Compare application-table content invariants with the pre-change record and verify public/admin
    HTTP routes plus service health.
 9. Record migration name, backup path/checksum, verification, and rollback boundary in
-   `docs/PROGRESS.md`.
+   `docs/WORKLOG.md`.
 
 Never edit an already recorded migration file. A correction to migration-produced schema, including
 an identifier-name correction, must be a new migration.

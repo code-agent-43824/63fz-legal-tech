@@ -176,4 +176,4 @@ the current OS temp directory. Invalid paths fall back to the safe default marke
 - [Project Status](docs/STATUS.md)
 - [Knowledge Journal](docs/JOURNAL.md)
 - [Handoff](HANDOFF.md)
-- [Progress Log](docs/PROGRESS.md)
+- [Work Log](docs/WORKLOG.md)

@@ -178,6 +178,6 @@ it deliberately never publishes anything itself. Both write state under `.import
   revisions. **Never invent law text or expert comments.**
 - Make small, reviewable commits per meaningful change.
 - `docs/ROADMAP.md` is the roadmap, `docs/PLAN.md` the current stage, `docs/STATUS.md` the current
-  state, `HANDOFF.md` the work in flight; `docs/PROGRESS.md` is the chronological log. Update PROGRESS.md when completing meaningful steps.
+  state, `HANDOFF.md` the work in flight; `docs/WORKLOG.md` is the chronological log, `docs/JOURNAL.md` what was learned.
 - `docs/OPERATIONS.md` is the deploy/backup/migration runbook; `docs/STABLE-ID.md` is the fragment
   identity contract.
