@@ -1,61 +1,65 @@
-# Stable Fragment ID Contract
+# Контракт стабильных идентификаторов фрагментов
 
-`stableId` is the single most load-bearing concept in this codebase. A fragment keeps the same
-stable ID in every imported law version, and that identity is what makes cross-version change
-history (`introduced` / `changed` / `deleted`), change explanations, change permalinks, and change
-feedback possible. This document fixes the format and the rules that must not be broken when
-editing the parser (`scripts/import-63fz.ts`).
+`stableId` — самое несущее понятие в этом коде. Фрагмент сохраняет один и тот же стабильный
+идентификатор во всех импортированных редакциях закона, и именно эта идентичность делает возможными
+историю изменений между редакциями (`introduced` / `changed` / `deleted`), пояснения к изменениям,
+постоянные ссылки на изменения и обратную связь по ним. Этот документ фиксирует формат и правила,
+которые нельзя нарушать при правке парсера (`scripts/import-63fz.ts`).
 
-## Where stable IDs live
+## Где живут стабильные идентификаторы
 
-- `LawFragment.stableId`, unique per `[lawVersionId, stableId]` (Prisma schema).
-- `LawFragment.anchor` is set to the same value and is used for URL anchors.
-- `FragmentChangeExplanation.stableId` and `ChangeFeedback.stableId` reference fragments **by
-  string, not by foreign key**. If generation rules change, these rows silently stop matching —
-  no constraint will catch it.
-- Admin input validation enforces the pattern `^63fz(?:\.[a-z0-9_]+)+$`
+- `LawFragment.stableId`, уникален в паре `[lawVersionId, stableId]` (схема Prisma).
+- `LawFragment.anchor` получает то же значение и используется для якорей в URL.
+- `FragmentChangeExplanation.stableId` и `ChangeFeedback.stableId` ссылаются на фрагменты
+  **строкой, а не внешним ключом**. Если правила генерации изменятся, эти строки молча перестанут
+  совпадать — ни одно ограничение этого не поймает.
+- Валидация ввода в админке требует шаблон `^63fz(?:\.[a-z0-9_]+)+$`
   (`src/lib/admin-validation.ts`).
 
-## Format
+## Формат
 
-Produced by the parser in `scripts/import-63fz.ts`:
+Порождается парсером в `scripts/import-63fz.ts`:
 
-| Fragment | stableId | Example |
+| Фрагмент | stableId | Пример |
 | --- | --- | --- |
-| Law root / preamble | `63fz.document` | `63fz.document` |
-| Article | `63fz.article_<number>` with `.` → `_` | Статья 14.1 → `63fz.article_14_1` |
-| Part (часть, `dt-m1` marker) | `<article>.part_<slug>` | `63fz.article_5.part_2` |
-| Point (пункт, `dt-m2` marker) | `<parent>.point_<slug>` | `63fz.article_5.part_2.point_1` |
-| Paragraph (unmarked text) | `<parent>.paragraph_<n>` | `63fz.article_2.paragraph_3` |
+| Корень закона / преамбула | `63fz.document` | `63fz.document` |
+| Статья | `63fz.article_<number>`, `.` → `_` | Статья 14.1 → `63fz.article_14_1` |
+| Часть (маркер `dt-m1`) | `<article>.part_<slug>` | `63fz.article_5.part_2` |
+| Пункт (маркер `dt-m2`) | `<parent>.point_<slug>` | `63fz.article_5.part_2.point_1` |
+| Абзац (текст без маркера) | `<parent>.paragraph_<n>` | `63fz.article_2.paragraph_3` |
 
-Parent chain: a part's parent is its article; a point's parent is the current part (or the article
-if there is no part); a paragraph's parent is the current part (or the article).
+Цепочка родителей: родитель части — её статья; родитель пункта — текущая часть (или статья, если
+части нет); родитель абзаца — текущая часть (или статья).
 
-Marker slug rules (`slugifyMarker`):
+Правила slug маркера (`slugifyMarker`):
 
-1. Trailing `.` and `)` are stripped from the marker (`2.` → `2`, `а)` → `а`).
-2. Lowercased.
-3. Cyrillic letters map to `ru<N>`, where `N` is the 1-based index in
+1. С конца маркера снимаются `.` и `)` (`2.` → `2`, `а)` → `а`).
+2. Перевод в нижний регистр.
+3. Кириллические буквы превращаются в `ru<N>`, где `N` — номер буквы с 1 в строке
    `абвгдеёжзийклмнопрстуфхцчшщъыьэюя` (`а)` → `ru1`, `б)` → `ru2`).
-4. Any remaining non-alphanumeric runs become `_`; leading/trailing `_` are trimmed.
+4. Оставшиеся последовательности не букв и не цифр становятся `_`; `_` в начале и в конце
+   обрезаются.
 
-Paragraph numbering: paragraphs without an official marker get a sequential index that starts at 1
-for each article and increments across the whole article (it does **not** reset per part).
+Нумерация абзацев: абзацы без официального маркера получают порядковый номер, который начинается с
+1 в каждой статье и растёт по всей статье (**не** сбрасывается на каждой части).
 
-## Invariants — do not break these
+## Инварианты — не нарушать
 
-1. **Same legal unit ⇒ same stableId in every version.** The parser must be deterministic given the
-   same logical structure. Any change to generation rules re-identifies fragments and silently
-   corrupts history: old IDs look `deleted`, new IDs look `introduced`, and stored change
-   explanations and feedback stop matching anything.
-2. **Never rename existing generated IDs.** If a generation change is ever unavoidable, it requires
-   a data migration for `LawFragment.stableId`/`anchor`, `FragmentChangeExplanation.stableId`, and
-   `ChangeFeedback.stableId` in the same release, plus a re-import verification pass.
-3. **Positional paragraph IDs are a known weakness.** Inserting or removing an unmarked paragraph
-   in a new revision shifts the indexes of all following paragraphs in that article, producing
-   misleading `changed`/`deleted` history entries for them. This is an accepted trade-off; do not
-   "fix" it casually — any fix is a generation change and falls under invariant 2.
-4. **Verify identity stability after any parser change.** Run `pnpm law:import:63fz -- --dry-run`
-   against the same source and read the report's `comparison` block: a burst of `added`/`deleted`
-   while the law text has not materially changed is the signature of broken identity, not of a real
-   amendment. Duplicate-stableId warnings in the report are always a bug.
+1. **Та же правовая единица ⇒ тот же stableId во всех редакциях.** Парсер обязан быть
+   детерминированным при той же логической структуре. Любое изменение правил генерации заново
+   идентифицирует фрагменты и молча портит историю: старые идентификаторы выглядят `deleted`, новые —
+   `introduced`, сохранённые пояснения к изменениям и обратная связь перестают чему-либо
+   соответствовать.
+2. **Никогда не переименовывать уже сгенерированные идентификаторы.** Если изменение генерации
+   когда-нибудь станет неизбежным, оно требует в том же релизе миграции данных для
+   `LawFragment.stableId`/`anchor`, `FragmentChangeExplanation.stableId` и `ChangeFeedback.stableId`
+   и проверочного переимпорта.
+3. **Позиционные идентификаторы абзацев — известная слабость.** Вставка или удаление абзаца без
+   маркера в новой редакции сдвигает номера всех следующих абзацев статьи и даёт для них вводящие в
+   заблуждение записи истории `changed`/`deleted`. Это принятый компромисс; не «чинить» его походя —
+   любое исправление есть изменение генерации и подпадает под инвариант 2.
+4. **После любого изменения парсера проверять стабильность идентичности.** Запустить
+   `pnpm law:import:63fz -- --dry-run` на том же источнике и прочитать блок `comparison` отчёта:
+   всплеск `added`/`deleted`, когда текст закона по существу не менялся, — признак сломанной
+   идентичности, а не настоящей поправки. Предупреждения о дублирующихся stableId в отчёте — всегда
+   ошибка.

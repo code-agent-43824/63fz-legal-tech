@@ -1,138 +1,140 @@
-# Product Use Definition
+# Назначение продукта
 
-This document records the product-owner interview completed on 2026-07-16. It defines the intended
-use of the 63-FZ reader, the first audiences, the core user scenarios, and the minimum functional
-readiness criteria. Implementation details remain in `docs/ROADMAP.md` and `docs/WORKLOG.md`.
+Документ записывает интервью с владельцем продукта, проведённое 2026-07-16. Он определяет
+назначение ридера 63-ФЗ, первые аудитории, основные пользовательские сценарии и минимальные
+критерии функциональной готовности. Этапы и их порядок — в [ROADMAP.md](ROADMAP.md), история работ —
+в [WORKLOG.md](WORKLOG.md).
 
-## Product Promise
+## Обещание продукта
 
-Help people who need to read 63-FZ find the relevant norm and understand its meaning through an
-accurate official text, a shorter plain-language explanation, expert commentary, and version
-history.
+Помочь тем, кому нужно читать 63-ФЗ, найти нужную норму и понять её смысл через точный официальный
+текст, более короткое понятное пояснение, экспертный комментарий и историю редакций.
 
-The product is an explanatory reader and editorial platform. It is not a legal-advice service and
-must not replace the official text with an automated conclusion.
+Продукт — объяснительный ридер и редакционная платформа. Это не сервис юридических консультаций, и
+он не должен подменять официальный текст автоматическим выводом.
 
-## Primary Audiences
+## Основные аудитории
 
-### Readers
+### Читатели
 
-- Lawyers, electronic-signature specialists, certification-authority employees, subject-matter
-  experts, and commercial staff who work with electronic signatures.
-- Their knowledge of 63-FZ is often approximate rather than specialist-level.
-- They usually arrive after a question about interpretation, a need for an exact quotation, or a
-  disagreement about what a norm means.
-- Their main problem is not access to the statutory text. Existing systems already provide it. The
-  problem is understanding long, diffuse wording and extracting the practical meaning.
+- Юристы, специалисты по электронной подписи, сотрудники удостоверяющих центров, предметные
+  эксперты и коммерческий персонал, работающие с электронной подписью.
+- Их знание 63-ФЗ часто приблизительное, а не профильное.
+- Обычно они приходят с вопросом о толковании, с потребностью в точной цитате или со спором о том,
+  что значит норма.
+- Их главная проблема не в доступе к тексту закона — существующие системы его уже дают. Проблема в
+  том, чтобы понять длинную размытую формулировку и извлечь практический смысл.
 
-### Expert contributors
+### Авторы-эксперты
 
-- Practising electronic-signature experts and lawyers who can write plain-language explanations,
-  shortened versions, and comments.
-- They need version history to understand what changed and why.
-- Their contributions should be visible to readers without overwhelming the official text.
-- Named authorship and the reputation of the site and its experts are primary trust signals.
+- Практикующие эксперты по электронной подписи и юристы, которые могут писать понятные пояснения,
+  сокращённые версии и комментарии.
+- Им нужна история редакций, чтобы понимать, что и почему изменилось.
+- Их материалы должны быть видны читателям, не заслоняя официальный текст.
+- Именное авторство и репутация сайта и его экспертов — главные сигналы доверия.
 
-## Ranked Jobs To Be Done
+## Ранжированные задачи
 
-The product owner ranked the current jobs in this order:
+Владелец продукта расставил текущие задачи в таком порядке:
 
-1. Find the needed article and read both the official text and a short, understandable explanation.
-2. Let an expert create a clear human-language retelling or explanation for a provision.
-3. Let an expert add a named comment to a provision.
-4. Let a lawyer combine official text, plain-language text, expert comments, and version history to
-   understand a disputed question.
-5. Show which other laws and subordinate acts 63-FZ refers to.
+1. Найти нужную статью и прочитать и официальный текст, и короткое понятное пояснение.
+2. Дать эксперту создать ясный пересказ или пояснение положения человеческим языком.
+3. Дать эксперту добавить к положению именной комментарий.
+4. Дать юристу объединить официальный текст, понятный текст, экспертные комментарии и историю
+   редакций, чтобы разобраться в спорном вопросе.
+5. Показать, на какие другие законы и подзаконные акты ссылается 63-ФЗ.
 
-## Core Reader Scenarios
+## Основные сценарии читателя
 
-1. A reader searches for a subject or opens an article, confirms the applicable version, and finds
-   the exact official wording.
-2. A reader opens a concise plain-language explanation and leaves with confidence that the provision
-   is understood.
-3. A reader compares versions of an article and sees what changed, why it changed where explained,
-   and the relevant source.
-4. A lawyer reviews expert comments without losing the official-text context.
-5. A reader follows a reference from 63-FZ to the cited law or subordinate act.
-6. A reader reports an unclear or incorrect explanation without publishing a public comment.
+1. Читатель ищет тему или открывает статью, подтверждает применимую редакцию и находит точную
+   официальную формулировку.
+2. Читатель открывает краткое понятное пояснение и уходит с уверенностью, что положение понято.
+3. Читатель сравнивает редакции статьи и видит, что изменилось, почему — там, где это пояснено, — и
+   соответствующий источник.
+4. Юрист изучает экспертные комментарии, не теряя контекста официального текста.
+5. Читатель переходит по отсылке из 63-ФЗ к упомянутому закону или подзаконному акту.
+6. Читатель сообщает о непонятном или неверном пояснении, не публикуя публичный комментарий.
 
-## Core Contributor And Admin Scenarios
+## Основные сценарии авторов и администратора
 
-1. An expert signs in under an attributable identity, opens the correct fragment/version context,
-   writes a plain-language explanation or comment, previews it, and publishes it.
-2. An expert or editor saves an AI-assisted first draft as a non-public draft and rewrites/reviews it
-   before publication.
-3. An administrator can correct, unpublish, or delete an expert contribution while preserving enough
-   audit context to understand what happened.
-4. An editor can identify provisions that still have no useful explanation and prioritize coverage.
+1. Эксперт входит под установленной идентичностью, открывает нужный контекст фрагмента и редакции,
+   пишет понятное пояснение или комментарий, просматривает его и публикует.
+2. Эксперт или редактор сохраняет первый черновик, подготовленный с помощью ИИ, как непубличный и
+   переписывает или проверяет его перед публикацией.
+3. Администратор может исправить, снять с публикации или удалить материал эксперта, сохранив
+   достаточно контекста аудита, чтобы понять, что произошло.
+4. Редактор может найти положения, у которых всё ещё нет полезного пояснения, и расставить
+   приоритеты покрытия.
 
-## Editorial Priorities
+## Редакционные приоритеты
 
-For reader-facing editorial material, the current priority order is:
+Для обращённого к читателю редакционного материала текущий порядок приоритетов:
 
-1. Simple explanation.
-2. Practical recommendations.
-3. Comparison of old and new norms.
-4. Reason for the change.
-5. Judicial or agency material when it supports an explanation.
-6. Risks.
+1. Простое пояснение.
+2. Практические рекомендации.
+3. Сравнение старой и новой нормы.
+4. Причина изменения.
+5. Судебные и ведомственные материалы, когда они подкрепляют пояснение.
+6. Риски.
 
-Depth is article-dependent. Experts decide whether a provision needs a short explanation, a detailed
-one, or no explanation because the provision is purely technical.
+Глубина зависит от статьи. Эксперты решают, нужно ли положению короткое пояснение, подробное или
+никакого, потому что положение чисто техническое.
 
-Article 13 is the first named coverage priority. The product owner identified parts of its current
-wording concerning certification authorities and electronic signatures implemented using state
-information systems as especially overloaded and difficult to read. The exact target fragments must
-be confirmed against the imported text before drafting the explanation.
+Статья 13 — первый названный приоритет покрытия. Владелец продукта назвал части её нынешней
+формулировки об удостоверяющих центрах и электронной подписи, реализуемой с использованием
+государственных информационных систем, особенно перегруженными и трудными для чтения. Точные целевые
+фрагменты нужно сверить с импортированным текстом до подготовки пояснения.
 
-## Trust And Publication Rules
+## Правила доверия и публикации
 
-- Exact official law text and the selected version must never be confused or silently substituted.
-- Official text stays visually and structurally separate from explanations and comments.
-- Expert name and professional description must be visible with the contribution.
-- Sources are selected by the responsible expert; safe source links remain desirable and auditable.
-- AI may help prepare the first draft, but AI-assisted text remains non-public until an expert has
-  reviewed or rewritten it and taken responsibility for publication.
-- An administrator may edit, unpublish, or delete a contribution.
-- A standalone judicial-practice database is out of scope. A court decision may still be cited as a
-  supporting source inside an expert explanation.
+- Точный официальный текст закона и выбранную редакцию никогда нельзя путать или молча подменять.
+- Официальный текст визуально и структурно отделён от пояснений и комментариев.
+- Имя и профессиональное описание эксперта видны вместе с материалом.
+- Источники выбирает ответственный эксперт; безопасные ссылки на источники желательны и проверяемы.
+- ИИ может помочь подготовить первый черновик, но текст с участием ИИ остаётся непубличным, пока
+  эксперт его не проверил или не переписал и не взял на себя ответственность за публикацию.
+- Администратор может править, снимать с публикации или удалять материал.
+- Отдельная база судебной практики вне рамок. Судебное решение при этом можно приводить как
+  подкрепляющий источник внутри экспертного пояснения.
 
-## Minimum Functional Readiness
+## Минимальная функциональная готовность
 
-Ignoring hosting and the final domain, the product is ready for full intended use when:
+Без учёта хостинга и окончательного домена продукт готов к полному предполагаемому использованию,
+когда:
 
-- the visual result is accepted by the product owner;
-- the loaded law versions are complete, correctly ordered, and never mixed up;
-- official text, plain-language explanations, expert comments, and version history work together;
-- experts can contribute under attributable identities and the administrator can moderate them;
-- priority articles have useful explanation drafts and a safe path from draft to expert publication;
-- Article 13 has been used as the next representative editorial pilot;
-- the main reader and contributor scenarios pass end to end.
+- визуальный результат принят владельцем продукта;
+- загруженные редакции закона полны, правильно упорядочены и никогда не путаются;
+- официальный текст, понятные пояснения, экспертные комментарии и история редакций работают вместе;
+- эксперты пишут под установленными идентичностями, а администратор может их модерировать;
+- у приоритетных статей есть полезные черновики пояснений и безопасный путь от черновика к
+  публикации экспертом;
+- статья 13 использована как следующий представительный редакционный пилот;
+- основные сценарии читателя и автора проходят от начала до конца.
 
-## Usage Evidence
+## Данные об использовании
 
-Initial usefulness signals are:
+Первые сигналы полезности:
 
-- the site has repeat readers;
-- invited experts actually publish explanations or comments;
-- readers report, directly or by referral, that the site helped them understand the law.
+- у сайта есть повторные читатели;
+- приглашённые эксперты действительно публикуют пояснения или комментарии;
+- читатели сообщают напрямую или через рекомендации, что сайт помог им понять закон.
 
-Later, privacy-conscious analytics may include popular articles and comments plus an occasional
-helpfulness question. Broad analytics are not required for the first usable version.
+Позже бережная к приватности аналитика может включать популярные статьи и комментарии и
+периодический вопрос о пользе. Широкая аналитика для первой пригодной версии не нужна.
 
-## Explicitly Out Of Scope
+## Явно вне рамок
 
-- Individual legal consultations.
-- Automated legal conclusions.
-- A standalone judicial-practice product.
-- News publishing.
-- Reader personal accounts.
-- Public discussion threads.
-- Required PDF or other bulk export for the first usable version.
-- Scheduled amendment monitoring before the final roadmap stage.
+- Индивидуальные юридические консультации.
+- Автоматические юридические выводы.
+- Отдельный продукт по судебной практике.
+- Публикация новостей.
+- Личные кабинеты читателей.
+- Публичные обсуждения.
+- Обязательный экспорт в PDF или другой массовый экспорт для первой пригодной версии.
+- Мониторинг поправок по расписанию до последнего этапа дорожной карты.
 
-## Open Validation Work
+## Открытая проверка
 
-The product-owner interview is complete. Point 12 remains partially open until several representative
-readers and expert contributors try the scenarios above. Their observed failures should change the
-roadmap only when they reveal a concrete need.
+Интервью с владельцем продукта завершено. Этап 12 остаётся частично открытым, пока несколько
+представительных читателей и авторов-экспертов не пройдут сценарии выше. Наблюдённые сбои меняют
+дорожную карту, только когда они вскрывают конкретную потребность.

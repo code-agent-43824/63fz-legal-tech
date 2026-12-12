@@ -1,43 +1,46 @@
-# Editorial drafts
+# Редакционные черновики
 
-Prepared plain-language explanation drafts waiting for an expert.
+Подготовленные черновики понятных пояснений, ожидающие эксперта.
 
-## What these files are
+## Что это за файлы
 
-Each JSON file holds draft explanations for fragments of the law, keyed by `stableId`. They are
-loaded into the database by `pnpm law:import:drafts`, which always writes them with status `draft`
-and origin `ai_assisted`. **Nothing here is public and nothing here can become public without a
-responsible expert reviewing it and publishing it through the admin workflow**, which requires the
-factual, source, scope, version, and responsibility confirmations described in `docs/ROADMAP.md`
-point 15.
+Каждый JSON-файл содержит черновики пояснений к фрагментам закона с ключом `stableId`. В базу их
+загружает `pnpm law:import:drafts`, который всегда записывает их со статусом `draft` и
+происхождением `ai_assisted`. **Ничто здесь не публично и ничто не может стать публичным, пока
+ответственный эксперт не проверит материал и не опубликует его через редакционный процесс в
+админке**, а он требует подтверждений фактической точности, источников, разграничения, редакции и
+ответственности, описанных в `docs/ROADMAP.md`, этап 15.
 
-## What these drafts are, and what they are not
+## Что эти черновики есть и чем они не являются
 
-They are **structural restatements**: the official sentence is broken into its own components —
-the general rule, the list of permitted methods, the conditions that must hold together, the
-resulting obligation — using the law's own terminology and its own internal references.
+Это **структурные переформулировки**: официальное предложение разложено на его собственные
+составные части — общее правило, перечень допустимых способов, условия, которые должны выполняться
+вместе, возникающая обязанность — в терминах самого закона и с его собственными внутренними
+отсылками.
 
-They deliberately contain **no legal interpretation**: no conclusions about how a norm applies in
-practice, no resolution of ambiguity, no advice, no claims that the official text does not make.
-Where the official text is ambiguous, the draft stays ambiguous in the same way.
+В них сознательно **нет юридического толкования**: никаких выводов о том, как норма применяется на
+практике, никакого разрешения неоднозначностей, никаких советов, никаких утверждений, которых нет в
+официальном тексте. Где официальный текст неоднозначен, черновик остаётся неоднозначным точно так
+же.
 
-That boundary exists because the drafts are machine-prepared. Restating structure is verifiable
-against the text; interpreting a norm is the expert's work and their professional responsibility.
+Эта граница существует, потому что черновики подготовлены машиной. Пересказ структуры проверяется по
+тексту; толкование нормы — работа эксперта и его профессиональная ответственность.
 
-## What the reviewing expert must do
+## Что должен сделать проверяющий эксперт
 
-1. Compare the draft against the official text of the fragment, sentence by sentence.
-2. Correct anything the restatement flattened, reordered misleadingly, or lost.
-3. Add the practical meaning, risks, and recommendations that the draft intentionally omits.
-4. Take named responsibility by publishing under their own account.
+1. Сверить черновик с официальным текстом фрагмента предложение за предложением.
+2. Исправить всё, что пересказ упростил, переставил так, что это вводит в заблуждение, или потерял.
+3. Добавить практический смысл, риски и рекомендации, которые черновик сознательно опускает.
+4. Взять на себя именную ответственность, опубликовав материал под своей учётной записью.
 
-An unreviewed draft is a starting point that saves parsing work, not a publishable explanation.
+Непроверенный черновик — отправная точка, экономящая работу по разбору, а не готовое к публикации
+пояснение.
 
-## Provenance
+## Происхождение
 
-`63fz-article-13.json` was prepared from the article 13 text as served by the public reader on
-2026-07-29 (revision of 31.07.2025). Article 13 is the coverage priority named by the product owner
-in `docs/PRODUCT-USE.md`; the three chosen fragments are its most overloaded ones — 3487, 1616, and
-1273 characters of single-sentence chains.
+`63fz-article-13.json` подготовлен по тексту статьи 13 в том виде, в каком его показывал публичный
+ридер 2026-07-29 (редакция от 31.07.2025). Статья 13 — приоритет покрытия, названный владельцем
+продукта в `docs/PRODUCT-USE.md`; три выбранных фрагмента — её самые перегруженные: 3487, 1616 и
+1273 символа сплошных цепочек в одном предложении.
 
-If the law text changes, re-check the drafts against the new wording before loading them.
+Если текст закона изменится, перед загрузкой черновиков сверить их с новой формулировкой.

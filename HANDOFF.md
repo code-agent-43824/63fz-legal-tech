@@ -12,5 +12,7 @@
 
 `docs/PROGRESS.md` переименован в `docs/WORKLOG.md` и переведён на русский.
 
-Следующий шаг: перевести `README.md`, `docs/OPERATIONS.md`, `docs/STABLE-ID.md`, `docs/PRODUCT-USE.md`,
-`content/editorial-drafts/README.md`; затем дополнить `CLAUDE.md`.
+Переведены `README.md`, `docs/OPERATIONS.md`, `docs/STABLE-ID.md`, `docs/PRODUCT-USE.md`,
+`content/editorial-drafts/README.md`.
+
+Следующий шаг: дополнить `CLAUDE.md` разделами из приложения свода.
