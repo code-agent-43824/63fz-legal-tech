@@ -561,6 +561,19 @@ test("router navigation never uses the href builders", () => {
   }
 });
 
+// Each view change waits for the server (0.4-0.9 s on production, 2026-12-12). A navigation outside
+// the transition leaves the old view on screen with no sign that anything is happening.
+test("every router navigation runs inside the loading transition", () => {
+  const source = readFileSync("src/app/law-reader.tsx", "utf8");
+  const calls = [...source.matchAll(/^.*router\.(?:push|replace)\(.*$/gm)].map((match) => match[0]);
+
+  assert.ok(calls.length > 0, "the reader navigates with the router");
+  for (const line of calls) {
+    assert.match(line, /startTransition\(\(\) => router\./, `navigation outside the transition: ${line.trim()}`);
+  }
+  assert.match(source, /aria-busy=\{isNavigating\}/, "the reader marks the view busy while loading");
+});
+
 test("every raw reader link goes through a base-path-aware builder", () => {
   const source = readFileSync("src/app/law-reader.tsx", "utf8");
 
