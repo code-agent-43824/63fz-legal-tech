@@ -8,9 +8,11 @@ import { formatLawReferenceLabel, type LawReference } from "@/lib/law-references
 import type { ReaderSearchResult } from "@/lib/reader-search";
 import {
   buildChangeHref,
+  buildFragmentPermalink,
   buildReaderHref,
   buildSearchResultHref,
   changeFilterQueryName,
+  resolveAnchorPageTarget,
   type ChangeFilters,
   type ReaderPagination,
   type ReaderView,
@@ -121,6 +123,24 @@ export function LawReader({ view }: { view: ReaderView }) {
     return () => observer.disconnect();
   }, [filteredFragments, mode, selectedStableId]);
 
+  // A link that carries only `#anchor` (every link shared before the feed was paged) lands on the
+  // first page, where most fragments are not. Ask the server for the page that holds the anchor.
+  useEffect(() => {
+    if (mode !== "feed" || !view.pagination || view.pagination.showingAll) {
+      return;
+    }
+
+    const hash = window.location.hash;
+    const target = resolveAnchorPageTarget(hash, view.toc, searchParams.get("page"));
+    if (!target || document.getElementById(target.anchor)) {
+      return;
+    }
+
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("page", `of:${target.stableId}`);
+    router.replace(`${pathname}?${params.toString()}${hash}`);
+  }, [mode, pathname, router, searchParams, view.pagination, view.toc]);
+
   function updateMode(nextMode: ViewMode) {
     const nextNode = mode === "feed" ? (activeStableId ?? selectedStableId) : selectedStableId;
     replaceUrl(nextMode, nextMode === "focus" ? nextNode : null);
@@ -226,6 +246,18 @@ export function LawReader({ view }: { view: ReaderView }) {
     }
     const query = params.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }
+
+  function getFragmentPermalink(fragment: ReaderFragment) {
+    const versionId =
+      view.selectedVersionId && view.selectedVersionId !== view.currentVersionId
+        ? view.selectedVersionId
+        : null;
+    return buildFragmentPermalink(
+      pathname,
+      { anchor: fragment.id, stableId: fragment.stableId },
+      versionId,
+    );
   }
 
   function getChangeHref(fragment: ReaderFragment, entry: ReaderFragment["changeHistory"][number]) {
@@ -493,6 +525,7 @@ export function LawReader({ view }: { view: ReaderView }) {
                   changeHref={getChangeHref}
                   fragment={fragment}
                   key={fragment.id}
+                  permalink={getFragmentPermalink(fragment)}
                   selectedChangeId={selectedChangeId}
                 />
               ))}
@@ -942,6 +975,7 @@ function TocTreeNode({
 function FragmentArticle({
   changeHref,
   fragment,
+  permalink,
   selectedChangeId,
 }: {
   changeHref: (
@@ -949,6 +983,8 @@ function FragmentArticle({
     entry: ReaderFragment["changeHistory"][number],
   ) => string;
   fragment: ReaderFragment;
+  /** Base-path-prefixed link that opens this fragment on its feed page, in this edition. */
+  permalink: string;
   selectedChangeId: string;
 }) {
   const hasAside = hasSupplementalContent(fragment);
@@ -963,7 +999,11 @@ function FragmentArticle({
         <div className="group flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-2">
           <h2 className={fragmentTitleClass(fragment.type)}>{fragment.title}</h2>
           <ChangeBadge status={fragment.changeStatus} />
-          <AnchorCopyButton anchor={fragment.id} stableId={fragment.stableId} />
+          <AnchorCopyButton
+            anchor={fragment.id}
+            permalink={permalink}
+            stableId={fragment.stableId}
+          />
         </div>
         <p className="law-text wrap-anywhere mt-4 max-w-[70ch] whitespace-pre-wrap text-[17px] leading-[1.75] text-slate-900">
           {fragment.text}
@@ -1032,7 +1072,15 @@ function fragmentTitleClass(type: string) {
     : `${base} text-lg font-semibold`;
 }
 
-function AnchorCopyButton({ anchor, stableId }: { anchor: string; stableId: string }) {
+function AnchorCopyButton({
+  anchor,
+  permalink,
+  stableId,
+}: {
+  anchor: string;
+  permalink: string;
+  stableId: string;
+}) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -1044,7 +1092,7 @@ function AnchorCopyButton({ anchor, stableId }: { anchor: string; stableId: stri
   }, [copied]);
 
   async function copyLink() {
-    const url = `${window.location.origin}${window.location.pathname}#${anchor}`;
+    const url = `${window.location.origin}${permalink}`;
     try {
       await navigator.clipboard.writeText(url);
     } catch {

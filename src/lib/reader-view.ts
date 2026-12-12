@@ -416,6 +416,62 @@ export function buildChangeHref(
   return buildReaderHref(pathname, params, `change-${changeId}`);
 }
 
+/**
+ * A shareable link to one fragment, in the edition being read.
+ *
+ * The feed is paged, so a bare `#anchor` only works for fragments on the first page. The link asks
+ * for `page=of:<stableId>` instead, which the server resolves to whichever page holds the fragment;
+ * it pins the edition only when it is not the current one, matching how the version switch writes
+ * the URL. Nothing else from the reader's state (focus, search, filters) belongs in a permalink.
+ */
+export function buildFragmentPermalink(
+  pathname: string,
+  fragment: { anchor: string; stableId: string },
+  versionId: string | null,
+): string {
+  const params = new URLSearchParams();
+  if (versionId) {
+    params.set("version", versionId);
+  }
+  params.set("page", `of:${fragment.stableId}`);
+  return buildReaderHref(pathname, params, fragment.anchor);
+}
+
+/**
+ * For a `#anchor` the current feed page does not contain: the stable id whose page does.
+ *
+ * Links shared before the feed was paged carry only the anchor. The browser cannot find it on the
+ * first page, so the reader asks the server for `page=of:<stableId>`. Returns null when the anchor is
+ * not in this edition's table of contents, or when that page was already requested, so it never
+ * loops. Whether the anchor is already on the page is the caller's check: it needs the DOM.
+ */
+export function resolveAnchorPageTarget(
+  hash: string,
+  toc: ReaderTocItem[],
+  currentPage: string | null,
+): { anchor: string; stableId: string } | null {
+  const anchor = decodeHash(hash);
+  if (!anchor) {
+    return null;
+  }
+
+  const item = toc.find((entry) => entry.id === anchor);
+  if (!item || currentPage === `of:${item.stableId}`) {
+    return null;
+  }
+
+  return { anchor, stableId: item.stableId };
+}
+
+function decodeHash(hash: string) {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export function buildSearchResultHref(
   pathname: string,
   currentParams: URLSearchParams,

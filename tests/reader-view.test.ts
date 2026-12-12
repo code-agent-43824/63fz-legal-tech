@@ -4,12 +4,14 @@ import test from "node:test";
 import type { ReaderChangeHistoryEntry, ReaderData, ReaderFragment } from "../src/lib/law-data";
 import {
   buildChangeHref,
+  buildFragmentPermalink,
   buildReaderHref,
   buildReaderView,
   buildSearchResultHref,
   findFeedPageOf,
   getDefaultNodeStableId,
   parseReaderQuery,
+  resolveAnchorPageTarget,
 } from "../src/lib/reader-view";
 
 function makeEntry(overrides: Partial<ReaderChangeHistoryEntry> = {}): ReaderChangeHistoryEntry {
@@ -412,6 +414,66 @@ test("page=of:<stableId> resolves to the page holding that fragment", () => {
     "the requested fragment must be on the served page",
   );
   assert.equal(view.pagination!.page, findFeedPageOf(data.fragments, target));
+});
+
+// The "§ link" button used to copy `/63fz#<anchor>`. Once the feed was paged that opened the first
+// page, which holds only articles 1-8, so links to most of the law led nowhere (found 2026-12-12).
+test("a fragment permalink opens the page that holds the fragment", () => {
+  const data = makeWideReaderData(30, 9);
+  const target = "63fz.article_25.part_3";
+  const href = buildFragmentPermalink("/", { anchor: target, stableId: target }, null);
+  const url = new URL(href, "https://example.test");
+
+  assert.equal(url.pathname, "/63fz", "the link keeps the base path");
+  assert.equal(url.hash, `#${target}`);
+  assert.equal(url.searchParams.has("version"), false, "the current edition is not pinned");
+
+  const view = buildReaderView(data, parseReaderQuery(Object.fromEntries(url.searchParams)));
+  assert.ok(
+    view.fragments.some((fragment) => fragment.id === target),
+    "following the link must serve the page with the anchor on it",
+  );
+});
+
+test("a fragment permalink pins a historical edition and drops the reader's view state", () => {
+  const href = buildFragmentPermalink(
+    "/",
+    { anchor: "63fz.article_13.part_1", stableId: "63fz.article_13.part_1" },
+    "v1",
+  );
+  const url = new URL(href, "https://example.test");
+
+  assert.equal(url.searchParams.get("version"), "v1");
+  assert.equal(url.searchParams.get("page"), "of:63fz.article_13.part_1");
+  assert.deepEqual([...url.searchParams.keys()].sort(), ["page", "version"]);
+});
+
+test("an anchor missing from the page resolves to the page that holds it", () => {
+  const toc = makeWideReaderData(30, 9).toc;
+
+  assert.deepEqual(resolveAnchorPageTarget("#63fz.article_25.part_3", toc, null), {
+    anchor: "63fz.article_25.part_3",
+    stableId: "63fz.article_25.part_3",
+  });
+  assert.deepEqual(resolveAnchorPageTarget("#63fz.article_25.part_3", toc, "2"), {
+    anchor: "63fz.article_25.part_3",
+    stableId: "63fz.article_25.part_3",
+  });
+  assert.equal(
+    resolveAnchorPageTarget("#63fz.article_25.part_3", toc, "of:63fz.article_25.part_3"),
+    null,
+    "a page already requested for this anchor is never requested again",
+  );
+  assert.equal(resolveAnchorPageTarget("#law", toc, null), null, "page landmarks are not fragments");
+  assert.equal(resolveAnchorPageTarget("", toc, null), null);
+  assert.equal(resolveAnchorPageTarget("#%E0%A4%A", toc, null), null, "a malformed hash is ignored");
+});
+
+test("the copy-link button does not build the bare-anchor link", () => {
+  const source = readFileSync("src/app/law-reader.tsx", "utf8");
+
+  assert.doesNotMatch(source, /window\.location\.pathname\}#/);
+  assert.match(source, /buildFragmentPermalink\(/);
 });
 
 test("an out-of-range or malformed page falls back to a valid one", () => {
