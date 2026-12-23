@@ -85,6 +85,11 @@ integration test against a disposable database), db:ops:check and build.
   anonymous, rate-limited change feedback in `src/app/feedback-actions.ts`.
 - **An editorial action never throws at the editor.** Wrap it in `editorialAction()`, render it with
   `ActionForm`, and refuse with a Russian `EditorialInputError`; a plain throw loses the typed text.
+- **An editorial write names the content its form was opened with** (`src/lib/editorial-version.ts`,
+  `openedVersion` of `ActionForm`) and is refused if the stored content differs. A new editable field
+  must be added to `EDITED_FIELDS`, or a parallel edit of it is lost without a word.
+- **The admin change list keeps the edition comparison in memory**, keyed by `LawVersion.updatedAt`.
+  Fragments changed past the importer, without touching their edition, do not show up there.
 - **The logout entry in `EditorialAuditLog` is what revokes the session** (`src/lib/auth.ts`).
 - **The reader cache is in-process**, invalidated across processes by a marker file whose mtime the
   server compares on reads. A new write path that changes public reader content must invalidate

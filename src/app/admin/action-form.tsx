@@ -44,18 +44,30 @@ export function ActionForm({
   const formRef = useRef<HTMLFormElement>(null);
   const [editedSince, setEditedSince] = useState<EditorialActionState | null>(null);
   const basedOn = useRef(openedVersion);
-  const lastSent = useRef<string | null>(null);
+  const lastStored = useRef<FormFields | null>(null);
+  const lastSent = useRef<FormFields | null>(null);
 
   // Any action refreshes the page, and with it `openedVersion`. Text typed here is still based on the
-  // older content then, so the new version is taken over only when this form shows the stored content
-  // or has just saved it. Otherwise the save would pass the check and erase another person's edit.
+  // older content then, so the new version is taken over only when nothing was typed or this form has
+  // just saved it. Otherwise the save would pass the check and erase another person's edit.
   useEffect(() => {
     const form = formRef.current;
     if (!form) return;
     const stored = readFields(form, "stored");
-    if (stored === readFields(form, "shown") || stored === lastSent.current) {
+    const shown = readFields(form, "shown");
+    const untouched = [...shown].every(
+      ([name, value]) => value === stored.get(name) || value === lastStored.current?.get(name),
+    );
+    if (untouched) {
+      if (!hasSameFields(shown, stored)) {
+        // The browser keeps the old text in a hydrated field although its stored value has changed.
+        form.reset();
+      }
+      basedOn.current = openedVersion;
+    } else if (lastSent.current && hasSameFields(lastSent.current, stored)) {
       basedOn.current = openedVersion;
     }
+    lastStored.current = stored;
   }, [openedVersion]);
 
   useEffect(() => {
@@ -101,8 +113,14 @@ export function ActionForm({
   );
 }
 
+type FormFields = Map<string, string>;
+
+function hasSameFields(left: FormFields, right: FormFields) {
+  return [...left].every(([name, value]) => right.get(name) === value);
+}
+
 /** The editable fields as text: `stored` as the server rendered them, `shown` as they are on screen. */
-function readFields(form: HTMLFormElement, source: "stored" | "shown") {
+function readFields(form: HTMLFormElement, source: "stored" | "shown"): FormFields {
   const fields = [...form.elements].flatMap((element) => {
     if (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && element.type === "text")) {
       return [[element.name, source === "stored" ? element.defaultValue : element.value]];
@@ -113,5 +131,5 @@ function readFields(form: HTMLFormElement, source: "stored" | "shown") {
     }
     return [];
   });
-  return JSON.stringify(fields.map(([name, value]) => [name, value.replace(/\r\n/g, "\n").trim()]));
+  return new Map(fields.map(([name, value]) => [name, value.replace(/\r\n/g, "\n").trim()]));
 }
