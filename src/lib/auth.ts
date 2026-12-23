@@ -1,4 +1,3 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import {
   getAuthConfigurationIssueForValues,
@@ -6,19 +5,27 @@ import {
   isValidAuthSecret,
 } from "@/lib/auth-policy";
 import { getCookieBasePath } from "@/lib/base-path";
-import { verifyEditorialPassword } from "@/lib/editorial-password";
+import { UNKNOWN_USER_PASSWORD_HASH, verifyEditorialPassword } from "@/lib/editorial-password";
 import {
   normalizeEditorialUsername,
   type EditorialActor,
 } from "@/lib/editorial-policy";
 import { prisma } from "@/lib/prisma";
+import {
+  createSessionToken,
+  isSessionCredentialCurrent,
+  readSessionToken,
+  safeEqual,
+  SESSION_MAX_AGE_SECONDS,
+  type SessionPayload,
+  type SessionSubject,
+} from "@/lib/session-token";
 
 const ADMIN_COOKIE = "admin_session";
 const COOKIE_PATH = getCookieBasePath();
-const SESSION_MAX_AGE_SECONDS = 60 * 60 * 8;
-const SESSION_MAX_AGE_MS = SESSION_MAX_AGE_SECONDS * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_LOCK_MS = 15 * 60 * 1000;
+export const LOGIN_LOCK_MINUTES = 15;
+const LOGIN_LOCK_MS = LOGIN_LOCK_MINUTES * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 5;
 
 type LoginBucket = {
@@ -30,19 +37,34 @@ type LoginBucket = {
 const loginBuckets = new Map<string, LoginBucket>();
 
 export async function getCurrentEditorialActor(): Promise<EditorialActor | null> {
+  return (await getCurrentEditorialSession())?.actor ?? null;
+}
+
+export async function getCurrentEditorialSession(): Promise<{
+  actor: EditorialActor;
+  sessionId: string;
+} | null> {
   const cookieStore = await cookies();
-  const session = cookieStore.get(ADMIN_COOKIE)?.value;
-
-  if (!session) {
+  const cookie = cookieStore.get(ADMIN_COOKIE)?.value;
+  const secret = getAuthSecret();
+  const session = cookie && secret ? readSessionToken(cookie, secret) : null;
+  if (!session || !secret || (await isSessionRevoked(session.id))) {
     return null;
   }
 
-  const payload = verifySession(session);
-  if (!payload) {
-    return null;
-  }
+  const actor = await getSessionActor(session, secret);
+  return actor ? { actor, sessionId: session.id } : null;
+}
 
-  if (payload.kind === "env-admin") {
+async function getSessionActor(
+  session: SessionPayload,
+  secret: string,
+): Promise<EditorialActor | null> {
+  if (session.kind === "env-admin") {
+    const password = process.env.ADMIN_PASSWORD;
+    if (!isValidAdminPassword(password) || !isSessionCredentialCurrent(session, password, secret)) {
+      return null;
+    }
     return {
       kind: "env-admin",
       id: null,
@@ -52,8 +74,12 @@ export async function getCurrentEditorialActor(): Promise<EditorialActor | null>
     };
   }
 
-  const user = await prisma.editorialUser.findUnique({ where: { id: payload.userId } });
-  if (!user || user.status !== "active") {
+  const user = await prisma.editorialUser.findUnique({ where: { id: session.userId } });
+  if (
+    !user ||
+    user.status !== "active" ||
+    !isSessionCredentialCurrent(session, user.passwordHash, secret)
+  ) {
     return null;
   }
 
@@ -66,17 +92,38 @@ export async function getCurrentEditorialActor(): Promise<EditorialActor | null>
   };
 }
 
+// Logging out writes an audit entry that names the session, and that entry is what revokes it: a
+// copy of the cookie must not outlive the logout. The log already survives restarts and deploys, so
+// no separate session store is needed. Clearing old audit entries is safe once they are older than
+// SESSION_MAX_AGE_SECONDS.
+async function isSessionRevoked(sessionId: string) {
+  if (!process.env.DATABASE_URL) {
+    return false;
+  }
+
+  const logout = await prisma.editorialAuditLog.findFirst({
+    where: { entityType: "session", entityId: sessionId, action: "session.logout" },
+    select: { id: true },
+  });
+  return logout !== null;
+}
+
 export async function createAdminSession() {
-  await createSession({ kind: "env-admin" });
+  await createSession({ kind: "env-admin" }, process.env.ADMIN_PASSWORD ?? "");
 }
 
-export async function createEditorialUserSession(userId: string) {
-  await createSession({ kind: "user", userId });
+export async function createEditorialUserSession(user: { id: string; passwordHash: string }) {
+  await createSession({ kind: "user", userId: user.id }, user.passwordHash);
 }
 
-async function createSession(subject: SessionSubject) {
+async function createSession(subject: SessionSubject, credential: string) {
+  const secret = getAuthSecret();
+  if (!secret) {
+    throw new Error("AUTH_SECRET is required for admin sessions.");
+  }
+
   const cookieStore = await cookies();
-  const value = signSession(subject);
+  const value = createSessionToken(subject, credential, secret);
 
   cookieStore.set(ADMIN_COOKIE, value, {
     httpOnly: true,
@@ -94,7 +141,13 @@ export async function authenticateEditorialUser(username: string, password: stri
   }
 
   const user = await prisma.editorialUser.findUnique({ where: { username: normalizedUsername } });
-  if (!user || user.status !== "active" || !(await verifyEditorialPassword(password, user.passwordHash))) {
+  // The password is checked even when there is no such account: answering faster for an unknown
+  // username would tell an attacker which usernames exist.
+  const isPasswordValid = await verifyEditorialPassword(
+    password,
+    user?.passwordHash ?? UNKNOWN_USER_PASSWORD_HASH,
+  );
+  if (!user || user.status !== "active" || !isPasswordValid) {
     return null;
   }
 
@@ -174,66 +227,6 @@ export function getAuthConfigurationIssue() {
   });
 }
 
-type SessionSubject = { kind: "env-admin" } | { kind: "user"; userId: string };
-
-type SessionPayload =
-  | { kind: "env-admin"; createdAt: number }
-  | { kind: "user"; userId: string; createdAt: number };
-
-function signSession(subject: SessionSubject) {
-  const payload = JSON.stringify({
-    ...subject,
-    createdAt: Date.now(),
-  });
-  const encodedPayload = Buffer.from(payload).toString("base64url");
-  const signature = sign(encodedPayload);
-
-  return `${encodedPayload}.${signature}`;
-}
-
-function verifySession(value: string): SessionPayload | null {
-  const [payload, signature] = value.split(".");
-
-  if (!payload || !signature) {
-    return null;
-  }
-
-  if (!safeEqual(signature, sign(payload))) {
-    return null;
-  }
-
-  try {
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
-      kind?: string;
-      userId?: string;
-      subject?: string;
-      createdAt?: number;
-    };
-
-    if (!Number.isFinite(decoded.createdAt) || Date.now() - Number(decoded.createdAt) >= SESSION_MAX_AGE_MS) {
-      return null;
-    }
-    if (decoded.subject === "admin" || decoded.kind === "env-admin") {
-      return { kind: "env-admin", createdAt: Number(decoded.createdAt) };
-    }
-    if (decoded.kind === "user" && typeof decoded.userId === "string" && decoded.userId) {
-      return { kind: "user", userId: decoded.userId, createdAt: Number(decoded.createdAt) };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function sign(value: string) {
-  const secret = getAuthSecret();
-  if (!secret) {
-    throw new Error("AUTH_SECRET is required for admin sessions.");
-  }
-
-  return createHmac("sha256", secret).update(value).digest("base64url");
-}
-
 function getAuthSecret() {
   const secret = process.env.AUTH_SECRET;
 
@@ -247,15 +240,4 @@ function getAuthSecret() {
 function normalizeRateLimitKey(key: string) {
   const normalized = key.trim().toLowerCase();
   return normalized || "unknown";
-}
-
-function safeEqual(left: string, right: string) {
-  const leftBuffer = Buffer.from(left);
-  const rightBuffer = Buffer.from(right);
-
-  if (leftBuffer.length !== rightBuffer.length) {
-    return false;
-  }
-
-  return timingSafeEqual(leftBuffer, rightBuffer);
 }

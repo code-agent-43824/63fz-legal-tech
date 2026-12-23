@@ -6,6 +6,13 @@ const PASSWORD_PREFIX = "scrypt-v1";
 const KEY_LENGTH = 64;
 export const MIN_EDITORIAL_PASSWORD_LENGTH = 12;
 
+/** Well-formed, matches no password, and costs as much to check as a real hash. */
+export const UNKNOWN_USER_PASSWORD_HASH = [
+  PASSWORD_PREFIX,
+  Buffer.alloc(16).toString("base64url"),
+  Buffer.alloc(KEY_LENGTH).toString("base64url"),
+].join("$");
+
 export async function hashEditorialPassword(password: string) {
   assertEditorialPassword(password);
   const salt = randomBytes(16);

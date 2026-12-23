@@ -6,6 +6,7 @@ import {
   createAdminSession,
   createEditorialUserSession,
   getAuthConfigurationIssue,
+  LOGIN_LOCK_MINUTES,
   recordAdminLoginFailure,
   recordAdminLoginSuccess,
   verifyAdminPassword,
@@ -15,7 +16,13 @@ import { withBasePath } from "@/lib/base-path";
 
 export const dynamic = "force-dynamic";
 
-export default function AdminLoginPage() {
+export default async function AdminLoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string | string[] }>;
+}) {
+  const { error } = await searchParams;
+
   async function login(formData: FormData) {
     "use server";
 
@@ -40,7 +47,7 @@ export default function AdminLoginPage() {
 
     recordAdminLoginSuccess(rateLimitKey);
     if (editorialUser) {
-      await createEditorialUserSession(editorialUser.id);
+      await createEditorialUserSession(editorialUser);
       await recordEditorialAudit({
         actor: { kind: "user", id: editorialUser.id, role: editorialUser.role, displayName: editorialUser.displayName, professionalTitle: editorialUser.professionalTitle },
         action: "session.login",
@@ -84,7 +91,7 @@ export default function AdminLoginPage() {
               type="password"
             />
           </label>
-          <LoginError />
+          <LoginError error={error} />
           <button
             className="inline-flex h-11 w-full items-center justify-center rounded-md bg-slate-950 px-5 text-sm font-medium text-white"
             type="submit"
@@ -103,14 +110,22 @@ async function getRateLimitKey() {
   return forwardedFor || headerStore.get("x-real-ip") || "unknown";
 }
 
-function LoginError() {
-  const configurationIssue = getAuthConfigurationIssue();
+function LoginError({ error }: { error: string | string[] | undefined }) {
+  const message = getAuthConfigurationIssue()
+    ? "Вход заблокирован: административные секреты не настроены безопасно."
+    : error === "rate"
+      ? `Слишком много неудачных попыток. Попробуйте снова через ${LOGIN_LOCK_MINUTES} минут.`
+      : error
+        ? "Неверный логин или пароль."
+        : null;
 
-  return (
+  return message ? (
+    <p className="text-sm font-medium text-red-700" role="alert">
+      {message}
+    </p>
+  ) : (
     <p className="text-sm text-slate-500">
-      {configurationIssue
-        ? "Вход заблокирован: административные секреты не настроены безопасно."
-        : "После нескольких неудачных попыток вход временно блокируется."}
+      После нескольких неудачных попыток вход временно блокируется.
     </p>
   );
 }
