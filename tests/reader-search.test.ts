@@ -17,6 +17,18 @@ test("searches public law text, editorial blocks, and change history", () => {
   assert.equal(buildReaderSearchResults(readerData, "457-ФЗ").results.at(0)?.kind, "change-history");
 });
 
+// Found 2026-12-23: the law is typed without "ё", so "учёт" found nothing where "учет" found 24 hits.
+test("treats ё and е as the same letter, in the query and in the text", () => {
+  const readerData = makeReaderData();
+  readerData.fragments[0].text = "Ведется учет ключей. Срок продлён.";
+
+  for (const query of ["учет", "учёт", "УЧЁТ", "продлен", "продлён"]) {
+    const [hit] = buildReaderSearchResults(readerData, query).results;
+    assert.equal(hit?.kind, "law-text", query);
+    assert.match(hit.excerpt, /Срок продлён/, query);
+  }
+});
+
 test("does not return results for short or absent queries", () => {
   const readerData = makeReaderData();
 

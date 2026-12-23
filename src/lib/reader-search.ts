@@ -45,8 +45,9 @@ export function buildReaderSearchResults(
   return { results: all.slice(0, MAX_SEARCH_RESULTS), total: all.length };
 }
 
+/** "ё" is folded into "е": the law is typed without it, readers type either (found 2026-12-23). */
 export function normalizeSearchText(value: string) {
-  return value.replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU");
+  return value.replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
 }
 
 function pushLawTextResult(
@@ -132,7 +133,7 @@ function matches(value: string, query: string) {
 
 function excerptAroundMatch(value: string, query: string) {
   const compact = value.replace(/\s+/g, " ").trim();
-  const lower = compact.toLocaleLowerCase("ru-RU");
+  const lower = normalizeSearchText(compact);
   const index = lower.indexOf(query);
   if (index < 0) {
     return truncate(compact);
