@@ -72,11 +72,10 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
   }
 
   const versions = law.versions.filter((version) => !isDemoVersion(version.title));
-  const selectedVersion =
-    versions.find((version) => version.id === versionId) ??
-    law.currentVersion ??
-    versions[0] ??
-    null;
+  // An edition asked for by id is never replaced by another one.
+  const selectedVersion = versionId
+    ? (versions.find((version) => version.id === versionId) ?? null)
+    : (law.currentVersion ?? versions[0] ?? null);
 
   if (!selectedVersion || isDemoVersion(selectedVersion.title)) {
     return null;

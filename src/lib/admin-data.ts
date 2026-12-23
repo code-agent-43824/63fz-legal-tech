@@ -8,6 +8,7 @@ import {
   lawVersionOrderByAscending,
 } from "@/lib/law-version-order";
 import { PUBLIC_LAW_SLUG, PUBLIC_VERSION_STATUSES } from "@/lib/law-scope";
+import { BoundedMemoryCache } from "@/lib/reader-cache";
 import { normalizeSearchText } from "@/lib/reader-search";
 import { buildFullTextSnippet, buildTextDiffSummary } from "@/lib/text-diff";
 import { formatVersionLabel } from "@/lib/version-label";
@@ -267,18 +268,6 @@ export async function getAdminChangeTransitions(
       versions: {
         where: { status: { in: [...PUBLIC_VERSION_STATUSES] } },
         orderBy: lawVersionOrderByAscending,
-        include: {
-          fragments: {
-            orderBy: { order: "asc" },
-            select: {
-              stableId: true,
-              text: true,
-              title: true,
-              type: true,
-              order: true,
-            },
-          },
-        },
       },
     },
   });
@@ -299,75 +288,104 @@ export async function getAdminChangeTransitions(
   const explanationsByTransition = new Map(
     explanations.map((explanation) => [transitionKey(explanation), explanation]),
   );
-  const transitions: AdminChangeTransition[] = [];
   const now = new Date();
+  const labels = new Map(
+    versions.map((version) => [
+      version.id,
+      formatVersionLabel(version.title, version.effectiveDate, now),
+    ]),
+  );
+  const transitions = (await getTextTransitions(versions)).map((transition) => {
+    const explanation = explanationsByTransition.get(transitionKey(transition));
+    return {
+      ...transition,
+      fromVersionLabel: labels.get(transition.fromVersionId) ?? transition.fromVersionId,
+      toVersionLabel: labels.get(transition.toVersionId) ?? transition.toVersionId,
+      explanation: explanation
+        ? {
+            id: explanation.id,
+            reason: explanation.reason,
+            purpose: explanation.purpose,
+            practicalMeaning: explanation.practicalMeaning,
+            sourceLinks: explanation.sourceLinks,
+            status: explanation.status,
+            origin: explanation.origin,
+            reviewerId: explanation.reviewerId,
+            reviewedAt: explanation.reviewedAt,
+            updatedAt: explanation.updatedAt,
+          }
+        : null,
+    };
+  });
 
+  return filterChangeTransitions(transitions, filters);
+}
+
+type TextTransition = Omit<
+  AdminChangeTransition,
+  "explanation" | "fromVersionLabel" | "toVersionLabel"
+>;
+
+const textTransitionsCache = new BoundedMemoryCache<TextTransition[]>(1);
+
+/**
+ * What changed between neighbouring editions. Reading every edition and comparing it took two
+ * seconds on production for each request (2026-12-23), while the texts change only on an import.
+ * The importer writes the edition row together with its fragments, so `updatedAt` names the text.
+ */
+async function getTextTransitions(
+  versions: Array<{ id: string; updatedAt: Date }>,
+): Promise<TextTransition[]> {
+  const cacheKey = JSON.stringify(versions.map((version) => [version.id, version.updatedAt]));
+  const cached = textTransitionsCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const fragments = await prisma.lawFragment.findMany({
+    where: { lawVersionId: { in: versions.map((version) => version.id) } },
+    orderBy: { order: "asc" },
+    select: { lawVersionId: true, stableId: true, text: true, title: true, type: true },
+  });
+  const fragmentsByVersion = new Map(
+    versions.map((version) => [version.id, new Map<string, (typeof fragments)[number]>()]),
+  );
+  for (const fragment of fragments) {
+    fragmentsByVersion.get(fragment.lawVersionId)?.set(fragment.stableId, fragment);
+  }
+
+  const transitions: TextTransition[] = [];
   for (let index = 1; index < versions.length; index += 1) {
-    const previousVersion = versions[index - 1];
-    const version = versions[index];
-    const previousVersionLabel = formatVersionLabel(
-      previousVersion.title,
-      previousVersion.effectiveDate,
-      now,
-    );
-    const versionLabel = formatVersionLabel(version.title, version.effectiveDate, now);
-    const previousFragmentsByStableId = new Map(
-      previousVersion.fragments.map((fragment) => [fragment.stableId, fragment]),
-    );
-    const fragmentsByStableId = new Map(
-      version.fragments.map((fragment) => [fragment.stableId, fragment]),
-    );
-    const stableIds = new Set([
-      ...previousFragmentsByStableId.keys(),
-      ...fragmentsByStableId.keys(),
-    ]);
+    const fromVersionId = versions[index - 1].id;
+    const toVersionId = versions[index].id;
+    const previousFragments = fragmentsByVersion.get(fromVersionId) ?? new Map();
+    const nextFragments = fragmentsByVersion.get(toVersionId) ?? new Map();
 
-    for (const stableId of stableIds) {
-      const previousFragment = previousFragmentsByStableId.get(stableId) ?? null;
-      const fragment = fragmentsByStableId.get(stableId) ?? null;
+    for (const stableId of new Set([...previousFragments.keys(), ...nextFragments.keys()])) {
+      const previousFragment = previousFragments.get(stableId) ?? null;
+      const fragment = nextFragments.get(stableId) ?? null;
       const changeType = getTransitionChangeType(previousFragment, fragment);
       if (!changeType) {
         continue;
       }
 
-      const explanation = explanationsByTransition.get(
-        transitionKey({
-          fromVersionId: previousVersion.id,
-          stableId,
-          toVersionId: version.id,
-        }),
-      );
       const snippets = summarizeTransitionText(changeType, previousFragment, fragment);
       transitions.push({
         changeType,
         stableId,
         title: fragment?.title ?? previousFragment?.title ?? stableId,
         type: fragment?.type ?? previousFragment?.type ?? "fragment",
-        fromVersionId: previousVersion.id,
-        fromVersionLabel: previousVersionLabel,
-        toVersionId: version.id,
-        toVersionLabel: versionLabel,
+        fromVersionId,
+        toVersionId,
         beforeSnippet: snippets.before,
         afterSnippet: snippets.after,
-        explanation: explanation
-          ? {
-              id: explanation.id,
-              reason: explanation.reason,
-              purpose: explanation.purpose,
-              practicalMeaning: explanation.practicalMeaning,
-              sourceLinks: explanation.sourceLinks,
-              status: explanation.status,
-              origin: explanation.origin,
-              reviewerId: explanation.reviewerId,
-              reviewedAt: explanation.reviewedAt,
-              updatedAt: explanation.updatedAt,
-            }
-          : null,
       });
     }
   }
 
-  return filterChangeTransitions(removeAggregateArticleDuplicates(transitions), filters);
+  const result = removeAggregateArticleDuplicates(transitions);
+  textTransitionsCache.set(cacheKey, result);
+  return result;
 }
 
 function filterChangeTransitions(
@@ -453,7 +471,7 @@ function getArticleNumber(stableId: string) {
 }
 
 
-function removeAggregateArticleDuplicates(transitions: AdminChangeTransition[]) {
+function removeAggregateArticleDuplicates(transitions: TextTransition[]) {
   return transitions.filter((transition) => {
     if (transition.type !== "article") {
       return true;

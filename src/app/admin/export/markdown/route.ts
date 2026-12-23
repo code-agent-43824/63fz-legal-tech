@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   const data = await getMarkdownExportData(versionId);
 
   if (!data) {
-    return new NextResponse("Markdown export is unavailable: no law version data found.", {
+    return new NextResponse(versionId ? "Такой редакции нет." : "Экспорт недоступен: в базе нет редакций закона.", {
       status: 404,
       headers: {
         "content-type": "text/plain; charset=utf-8",

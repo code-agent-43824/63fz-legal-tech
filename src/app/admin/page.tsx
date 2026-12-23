@@ -3,16 +3,19 @@ import { getAdminFragments, type AdminFragmentListItem } from "@/lib/admin-data"
 import { withBasePath } from "@/lib/base-path";
 import { getCurrentEditorialActor } from "@/lib/auth";
 import { normalizeSearchText } from "@/lib/reader-search";
+import { takeFirstSearchParams } from "@/lib/search-params";
 import { logoutAdmin } from "./actions";
 
 export const dynamic = "force-dynamic";
 
+type AdminFragmentFilters = {
+  article?: string;
+  q?: string;
+  type?: string;
+};
+
 type AdminPageProps = {
-  searchParams: Promise<{
-    article?: string;
-    q?: string;
-    type?: string;
-  }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
 const FRAGMENT_TYPES = ["law", "article", "part", "point", "paragraph"];
@@ -23,7 +26,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
     redirect("/admin/login");
   }
 
-  const filters = await searchParams;
+  const filters: AdminFragmentFilters = takeFirstSearchParams(await searchParams);
   const fragments = await getAdminFragments();
   const visibleFragments = filterFragments(fragments, filters);
   const groupedFragments = groupByArticle(visibleFragments);
@@ -195,7 +198,7 @@ function FragmentRow({ fragment }: { fragment: AdminFragmentListItem }) {
 
 function filterFragments(
   fragments: AdminFragmentListItem[],
-  filters: Awaited<AdminPageProps["searchParams"]>,
+  filters: AdminFragmentFilters,
 ) {
   const article = filters.article?.trim();
   const type = filters.type?.trim();

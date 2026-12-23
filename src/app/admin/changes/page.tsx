@@ -8,6 +8,7 @@ import {
 import { getCurrentEditorialActor } from "@/lib/auth";
 import { EDITORIAL_VERSION_FIELD, formatEditorialVersion } from "@/lib/editorial-version";
 import { withBasePath } from "@/lib/base-path";
+import { takeFirstSearchParams } from "@/lib/search-params";
 import { logoutAdmin } from "../actions";
 import { ActionForm } from "../action-form";
 import { ReviewChecklistFields } from "../review-checklist-fields";
@@ -18,17 +19,19 @@ export const dynamic = "force-dynamic";
 /** Every transition brings its own editor; all of them at once made a 4 MB page (2026-12-23). */
 const TRANSITIONS_PER_PAGE = 20;
 
+type AdminChangePageFilters = {
+  article?: string;
+  fromVersionId?: string;
+  page?: string;
+  q?: string;
+  source?: string;
+  status?: string;
+  toVersionId?: string;
+  type?: string;
+};
+
 type AdminChangesPageProps = {
-  searchParams: Promise<{
-    article?: string;
-    fromVersionId?: string;
-    page?: string;
-    q?: string;
-    source?: string;
-    status?: string;
-    toVersionId?: string;
-    type?: string;
-  }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
 export default async function AdminChangesPage({ searchParams }: AdminChangesPageProps) {
@@ -36,7 +39,7 @@ export default async function AdminChangesPage({ searchParams }: AdminChangesPag
   if (!actor) {
     redirect("/admin/login");
   }
-  const filters = await searchParams;
+  const filters: AdminChangePageFilters = takeFirstSearchParams(await searchParams);
   const [allTransitions, experts] = await Promise.all([getAdminChangeTransitions(filters), getActiveEditorialExperts()]);
   const transitions = actor.role === "admin" ? allTransitions : allTransitions.filter((item) => item.explanation?.reviewerId === actor.id);
   const pageCount = Math.max(1, Math.ceil(transitions.length / TRANSITIONS_PER_PAGE));
@@ -194,7 +197,7 @@ export default async function AdminChangesPage({ searchParams }: AdminChangesPag
   );
 }
 
-function getPageHref(filters: Awaited<AdminChangesPageProps["searchParams"]>, page: number) {
+function getPageHref(filters: AdminChangePageFilters, page: number) {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries({ ...filters, page: String(page) })) {
     if (typeof value === "string" && value) {
