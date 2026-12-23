@@ -72,7 +72,8 @@ integration test against a disposable database), db:ops:check and build.
 - **Base-path trap, bitten in both directions.** `router.push()` / `router.replace()` take the
   bare pathname because Next prepends the base path; a raw `<a href>` must go through
   `buildReaderHref()` or it leaves the app. Never hardcode `/63fz`: use `src/lib/base-path.ts`.
-  `tests/reader-view.test.ts` guards both directions.
+  `tests/reader-view.test.ts` guards both directions. A server action redirects only through
+  `redirectFromAction()`: Next prefixes the path for a fetch call but not for a plain form post.
 - **What the reader shows is decided on the server.** Everything that selects the view is in the
   URL (`mode`, `node`, `q`, `page`, the `change*` filters); `src/lib/reader-view.ts` narrows the
   cached snapshot. Filtering in the client component ships the data a second time as hydration
@@ -82,6 +83,9 @@ integration test against a disposable database), db:ops:check and build.
 - **Every write endpoint is auth-protected and checks the actor's `role`** through
   `src/lib/editorial-policy.ts`, never merely that someone is signed in. The one exception is the
   anonymous, rate-limited change feedback in `src/app/feedback-actions.ts`.
+- **An editorial action never throws at the editor.** Wrap it in `editorialAction()`, render it with
+  `ActionForm`, and refuse with a Russian `EditorialInputError`; a plain throw loses the typed text.
+- **The logout entry in `EditorialAuditLog` is what revokes the session** (`src/lib/auth.ts`).
 - **The reader cache is in-process**, invalidated across processes by a marker file whose mtime the
   server compares on reads. A new write path that changes public reader content must invalidate
   it. Cross-process invalidation depends on the unit's `PrivateTmp=no` (`docs/OPERATIONS.md`).
