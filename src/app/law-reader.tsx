@@ -1220,6 +1220,10 @@ function ChangeHistory({
     >
       <summary className="wrap-anywhere cursor-pointer text-neutral-700 hover:text-black">
         {historySummary(entries)}
+        {/* Folded, an explanation would go unnoticed (found 2026-12-23). */}
+        {entries.some((entry) => entry.hasPublishedExplanation) ? (
+          <strong className="text-neutral-950"> есть пояснение</strong>
+        ) : null}
       </summary>
       <div className="mt-2 border-b border-neutral-400">
         {entries.map((entry) => (

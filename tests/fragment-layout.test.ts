@@ -127,3 +127,11 @@ test("the reader's fonts are served with the site", () => {
   const source = readFileSync("src/app/reader-fonts.ts", "utf8");
   assert.doesNotMatch(source, /next\/font\/google|https?:/);
 });
+
+test("a folded change history says that it holds a published explanation", () => {
+  const source = readFileSync("src/app/law-reader.tsx", "utf8");
+  const summary = /<summary[^]*?<\/summary>/g;
+  const history = source.match(summary)?.find((markup) => markup.includes("historySummary("));
+
+  assert.match(history ?? "", /hasPublishedExplanation[^]*есть пояснение/);
+});
