@@ -27,7 +27,7 @@ export default async function EditorialUsersPage() {
 
         <section className="mt-6 rounded-md border border-slate-200 bg-white p-5">
           <h2 className="text-lg font-semibold">Пригласить эксперта</h2>
-          <ActionForm action={createExpert} resetOnSuccess className="mt-4 grid gap-3 md:grid-cols-2">
+          <ActionForm action={createExpert} doneMessage="Учётная запись создана." resetOnSuccess className="mt-4 grid gap-3 md:grid-cols-2">
             <Field label="Логин" name="username" required />
             <Field label="Имя для публикации" name="displayName" required />
             <Field label="Должность / описание" name="professionalTitle" />
@@ -40,17 +40,17 @@ export default async function EditorialUsersPage() {
           {users.map((user) => (
             <article className="rounded-md border border-slate-200 bg-white p-5" key={user.id}>
               <div className="flex flex-wrap justify-between gap-2">
-                <div><h2 className="font-semibold">{user.displayName}</h2><p className="text-sm text-slate-600">{user.username} · {user.status}</p></div>
+                <div><h2 className="font-semibold">{user.displayName}</h2><p className="text-sm text-slate-600">{user.username} · {user.status === "active" ? "действует" : "отключена"}</p></div>
                 <p className="text-xs text-slate-500">Последний вход: {user.lastLoginAt ? user.lastLoginAt.toLocaleString("ru-RU") : "ещё не входил"}</p>
               </div>
               <ActionForm action={updateExpert} className="mt-4 grid gap-3 md:grid-cols-3">
                 <input name="id" type="hidden" value={user.id} />
                 <Field defaultValue={user.displayName} label="Имя для публикации" name="displayName" required />
                 <Field defaultValue={user.professionalTitle ?? ""} label="Должность / описание" name="professionalTitle" />
-                <label className="grid gap-1 text-sm"><span className="font-medium text-slate-700">Статус</span><select className="h-10 rounded-md border border-slate-300 bg-white px-3" defaultValue={user.status} name="status"><option value="active">active</option><option value="disabled">disabled</option></select></label>
+                <label className="grid gap-1 text-sm"><span className="font-medium text-slate-700">Статус</span><select className="h-10 rounded-md border border-slate-300 bg-white px-3" defaultValue={user.status} name="status"><option value="active">Действует</option><option value="disabled">Отключена</option></select></label>
                 <button className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium md:col-span-3" type="submit">Сохранить профиль</button>
               </ActionForm>
-              <ActionForm action={resetExpertPassword} resetOnSuccess className="mt-3 flex flex-col gap-3 sm:flex-row">
+              <ActionForm action={resetExpertPassword} doneMessage="Пароль изменён." resetOnSuccess className="mt-3 flex flex-col gap-3 sm:flex-row">
                 <input name="id" type="hidden" value={user.id} />
                 <input aria-label="Новый пароль" className="h-10 min-w-0 flex-1 rounded-md border border-slate-300 px-3 text-sm" minLength={MIN_EDITORIAL_PASSWORD_LENGTH} name="password" placeholder="Новый временный пароль" required type="password" />
                 <button className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium" type="submit">Сменить пароль</button>

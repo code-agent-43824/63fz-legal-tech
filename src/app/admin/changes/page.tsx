@@ -6,7 +6,7 @@ import {
   type AdminChangeTransition,
 } from "@/lib/admin-data";
 import { getCurrentEditorialActor } from "@/lib/auth";
-import { EDITORIAL_VERSION_FIELD, formatEditorialVersion } from "@/lib/editorial-version";
+import { formatEditorialVersion } from "@/lib/editorial-version";
 import { withBasePath } from "@/lib/base-path";
 import { takeFirstSearchParams } from "@/lib/search-params";
 import { logoutAdmin } from "../actions";
@@ -207,11 +207,8 @@ function getPageHref(filters: AdminChangePageFilters, page: number) {
   return `${withBasePath("/admin/changes")}?${params.toString()}`;
 }
 
-function VersionField({ updatedAt }: { updatedAt: Date }) {
-  return <input name={EDITORIAL_VERSION_FIELD} type="hidden" value={formatEditorialVersion(updatedAt)} />;
-}
-
 function ChangeEditor({ actor, experts, transition }: { actor: NonNullable<Awaited<ReturnType<typeof getCurrentEditorialActor>>>; experts: ActiveEditorialExpert[]; transition: AdminChangeTransition }) {
+  const openedVersion = transition.explanation ? formatEditorialVersion(transition.explanation) : "";
   return (
     <article className="rounded-md border border-slate-200 bg-white">
       <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
@@ -253,11 +250,10 @@ function ChangeEditor({ actor, experts, transition }: { actor: NonNullable<Await
         </div>
 
         <div className="min-w-0">
-          <ActionForm action={saveChangeExplanation} className="rounded-md border border-slate-200 bg-slate-50 p-4">
+          <ActionForm action={saveChangeExplanation} openedVersion={openedVersion} className="rounded-md border border-slate-200 bg-slate-50 p-4">
             <input name="stableId" type="hidden" value={transition.stableId} />
             <input name="fromVersionId" type="hidden" value={transition.fromVersionId} />
             <input name="toVersionId" type="hidden" value={transition.toVersionId} />
-            {transition.explanation ? <VersionField updatedAt={transition.explanation.updatedAt} /> : null}
             <div className="grid gap-3">
               {actor.role === "admin" ? <Select defaultValue={transition.explanation?.reviewerId ?? ""} label="Ответственный эксперт" name="reviewerId" required options={["", ...experts.map((item) => item.id)]} labels={["Выберите эксперта", ...experts.map((item) => item.displayName)]} /> : <p className="text-sm">Ответственный: <strong>{actor.displayName}</strong></p>}
               <Select defaultValue={transition.explanation?.origin ?? "human"} label="Происхождение черновика" name="origin" options={["human", "ai_assisted"]} labels={["Авторский текст", "Подготовлен с помощью ИИ"]} />
@@ -287,8 +283,8 @@ function ChangeEditor({ actor, experts, transition }: { actor: NonNullable<Await
             </button>
           </ActionForm>
 
-          {transition.explanation && actor.role === "expert" && transition.explanation.reviewerId === actor.id && (transition.explanation.status === "draft" || transition.explanation.status === "unpublished") ? <ActionForm action={submitChangeForReview} className="mt-3"><input name="id" type="hidden" value={transition.explanation.id} /><VersionField updatedAt={transition.explanation.updatedAt} /><button className="rounded-md border border-slate-400 bg-white px-4 py-2 text-sm font-medium">Передать на проверку</button></ActionForm> : null}
-          {transition.explanation && actor.role === "expert" && transition.explanation.reviewerId === actor.id && transition.explanation.status === "in_review" ? <ActionForm action={publishReviewedChange} className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 p-3"><p className="text-sm font-semibold">Проверка перед публикацией</p><ReviewChecklistFields labels={{ factualAccuracy: "Факты и трактовка проверены", sources: "Источники проверены", scope: "Редакционный текст отделён от закона", version: "Редакция закона проверена", responsibility: "Принимаю именную ответственность" }} /><input name="id" type="hidden" value={transition.explanation.id}/><VersionField updatedAt={transition.explanation.updatedAt} /><button className="mt-3 rounded-md bg-emerald-900 px-4 py-2 text-sm font-medium text-white">Опубликовать</button></ActionForm> : null}
+          {transition.explanation && actor.role === "expert" && transition.explanation.reviewerId === actor.id && (transition.explanation.status === "draft" || transition.explanation.status === "unpublished") ? <ActionForm action={submitChangeForReview} openedVersion={openedVersion} className="mt-3"><input name="id" type="hidden" value={transition.explanation.id} /><button className="rounded-md border border-slate-400 bg-white px-4 py-2 text-sm font-medium">Передать на проверку</button></ActionForm> : null}
+          {transition.explanation && actor.role === "expert" && transition.explanation.reviewerId === actor.id && transition.explanation.status === "in_review" ? <ActionForm action={publishReviewedChange} openedVersion={openedVersion} className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 p-3"><p className="text-sm font-semibold">Проверка перед публикацией</p><ReviewChecklistFields labels={{ factualAccuracy: "Факты и трактовка проверены", sources: "Источники проверены", scope: "Редакционный текст отделён от закона", version: "Редакция закона проверена", responsibility: "Принимаю именную ответственность" }} /><input name="id" type="hidden" value={transition.explanation.id}/><button className="mt-3 rounded-md bg-emerald-900 px-4 py-2 text-sm font-medium text-white">Опубликовать</button></ActionForm> : null}
           {transition.explanation && transition.explanation.status === "published" && (actor.role === "admin" || transition.explanation.reviewerId === actor.id) ? <ActionForm action={unpublishChange} className="mt-3"><input name="id" type="hidden" value={transition.explanation.id}/><button className="rounded-md border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-medium">Снять с публикации</button></ActionForm> : null}
 
           {transition.explanation && actor.role === "admin" ? (
@@ -344,7 +340,7 @@ function Select({
   return (
     <label className="block">
       <span className="text-sm font-medium text-slate-700">{label}</span>
-      <select className="mt-1 h-10 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 text-sm" defaultValue={defaultValue} name={name} required={required}>
+      <select key={defaultValue} className="mt-1 h-10 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 text-sm" defaultValue={defaultValue} name={name} required={required}>
         {options.map((option, index) => (
           <option key={option} value={option}>
             {labels?.[index] ?? option}

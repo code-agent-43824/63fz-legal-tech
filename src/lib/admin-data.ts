@@ -39,7 +39,6 @@ export type AdminFragmentDetails = AdminFragmentListItem & {
     origin: string;
     sourceLinks: string | null;
     reviewedAt: Date | null;
-    updatedAt: Date;
   }>;
   expertComments: Array<{
     id: string;
@@ -52,7 +51,6 @@ export type AdminFragmentDetails = AdminFragmentListItem & {
     origin: string;
     sourceLinks: string | null;
     reviewedAt: Date | null;
-    updatedAt: Date;
   }>;
   issues: Array<{
     id: string;
@@ -61,7 +59,6 @@ export type AdminFragmentDetails = AdminFragmentListItem & {
     description: string;
     severity: string;
     status: string;
-    updatedAt: Date;
   }>;
   proposedRevisions: Array<{
     id: string;
@@ -69,7 +66,6 @@ export type AdminFragmentDetails = AdminFragmentListItem & {
     proposedText: string;
     rationale: string;
     status: string;
-    updatedAt: Date;
   }>;
 };
 
@@ -94,7 +90,6 @@ export type AdminChangeTransition = {
     origin: string;
     reviewerId: string | null;
     reviewedAt: Date | null;
-    updatedAt: Date;
   } | null;
 };
 
@@ -312,7 +307,6 @@ export async function getAdminChangeTransitions(
             origin: explanation.origin,
             reviewerId: explanation.reviewerId,
             reviewedAt: explanation.reviewedAt,
-            updatedAt: explanation.updatedAt,
           }
         : null,
     };

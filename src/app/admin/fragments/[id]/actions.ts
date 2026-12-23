@@ -29,7 +29,7 @@ import {
   hashEditorialContent,
   readEditorialReviewChecklist,
 } from "@/lib/editorial-workflow";
-import { assertEditorialVersionWritten, readEditorialVersion } from "@/lib/editorial-version";
+import { assertEditorialVersionWritten, assertOpenedVersion, formatEditorialVersion } from "@/lib/editorial-version";
 import { prisma } from "@/lib/prisma";
 import { invalidatePublicReaderCache } from "@/lib/reader-cache";
 import { editorialAction, requireEditorialActor } from "../../editorial-action";
@@ -108,10 +108,10 @@ export const updateContent = editorialAction(async (formData) => {
   const fragmentId = readRecordId(formData, "fragmentId");
   const id = readRecordId(formData, "id");
   const kind = readContentKind(formData);
-  const version = readEditorialVersion(formData);
   ensureDatabase();
   const existing = await getContentRecord(kind, id, fragmentId);
   if (!canEditEditorialContent(actor, kind, existing.authorId)) throw new EditorialInputError("Редактировать можно только собственные материалы.");
+  assertOpenedVersion(formData, existing.version);
 
   if (kind === "explanation" || kind === "comment") {
     const responsible = actor.role === "admin" ? await resolveResponsibleExpert(actor, formData) : await requireActorExpert(actor);
@@ -120,7 +120,7 @@ export const updateContent = editorialAction(async (formData) => {
     const sourceLinks = readOptionalSourceLinks(formData, "sourceLinks");
     if (kind === "explanation") {
       assertEditorialVersionWritten(await prisma.plainExplanation.updateMany({
-        where: { id, updatedAt: version },
+        where: { id, updatedAt: existing.updatedAt },
         data: {
           text: readRequiredText(formData, "text"),
           sourceLinks,
@@ -134,7 +134,7 @@ export const updateContent = editorialAction(async (formData) => {
       }));
     } else {
       assertEditorialVersionWritten(await prisma.expertComment.updateMany({
-        where: { id, updatedAt: version },
+        where: { id, updatedAt: existing.updatedAt },
         data: {
           text: readRequiredText(formData, "text"),
           sourceLinks,
@@ -152,7 +152,7 @@ export const updateContent = editorialAction(async (formData) => {
     await recordEditorialAudit({ actor, action: "content.edit-reset-to-draft", entityType: kind, entityId: id, targetUserId: responsible.id, details: { fragmentId, beforeStatus: existing.status, origin } });
   } else if (kind === "issue") {
     assertEditorialVersionWritten(await prisma.issue.updateMany({
-      where: { id, updatedAt: version },
+      where: { id, updatedAt: existing.updatedAt },
       data: {
         type: readIssueType(formData),
         title: readRequiredText(formData, "title", 300),
@@ -163,7 +163,7 @@ export const updateContent = editorialAction(async (formData) => {
     }));
   } else {
     assertEditorialVersionWritten(await prisma.proposedRevision.updateMany({
-      where: { id, updatedAt: version },
+      where: { id, updatedAt: existing.updatedAt },
       data: {
         originalText: readRequiredText(formData, "originalText"),
         proposedText: readRequiredText(formData, "proposedText"),
@@ -183,7 +183,8 @@ export const submitContentForReview = editorialAction(async (formData) => {
   const actor = await requireEditorialActor();
   const { fragmentId, id, kind, record } = await readWorkflowRecord(formData);
   if (!canSubmitEditorialReview(actor, record.authorId, record.status)) throw new EditorialInputError("Передать на проверку может только ответственный эксперт, и только черновик или снятый материал.");
-  await setContributionWorkflowState(kind, id, readEditorialVersion(formData), { status: "in_review", reviewedAt: null, reviewedContentSha256: null });
+  assertOpenedVersion(formData, record.version);
+  await setContributionWorkflowState(kind, id, record.updatedAt, { status: "in_review", reviewedAt: null, reviewedContentSha256: null });
   await recordEditorialAudit({ actor, action: "content.submit-review", entityType: kind, entityId: id, details: { fragmentId, origin: record.origin } });
   await revalidateFragment(fragmentId);
 });
@@ -195,7 +196,8 @@ export const publishReviewedContent = editorialAction(async (formData) => {
   if (!canPublishEditorialReview(actor, record.authorId, record.status, checklist)) throw new EditorialInputError("Опубликовать может только ответственный эксперт: материал должен быть на проверке, а все пункты чек-листа отмечены.");
   const contentHash = hashContributionRecord(kind, record);
   const reviewedAt = new Date();
-  await setContributionWorkflowState(kind, id, readEditorialVersion(formData), { status: "published", reviewedAt, reviewedContentSha256: contentHash });
+  assertOpenedVersion(formData, record.version);
+  await setContributionWorkflowState(kind, id, record.updatedAt, { status: "published", reviewedAt, reviewedContentSha256: contentHash });
   await recordEditorialAudit({ actor, action: "content.publish-reviewed", entityType: kind, entityId: id, details: { fragmentId, origin: record.origin, contentHash, checklist } });
   await revalidateFragment(fragmentId);
 });
@@ -239,10 +241,10 @@ async function readWorkflowRecord(formData: FormData) {
 async function setContributionWorkflowState(
   kind: "explanation" | "comment",
   id: string,
-  version: Date | null,
+  readAt: Date | null,
   data: { status: "draft" | "in_review" | "published" | "unpublished"; reviewedAt?: Date | null; reviewedContentSha256?: string | null },
 ) {
-  const where = version ? { id, updatedAt: version } : { id };
+  const where = readAt ? { id, updatedAt: readAt } : { id };
   assertEditorialVersionWritten(
     kind === "explanation"
       ? await prisma.plainExplanation.updateMany({ where, data })
@@ -272,24 +274,24 @@ function requireActorExpert(actor: EditorialActor) {
 
 async function getContentRecord(kind: string, id: string, fragmentId: string) {
   if (kind === "explanation") {
-    const item = await prisma.plainExplanation.findUnique({ where: { id }, select: { authorId: true, fragmentId: true, status: true, origin: true, sourceLinks: true, text: true, reviewedContentSha256: true } });
+    const item = await prisma.plainExplanation.findUnique({ where: { id }, select: { authorId: true, fragmentId: true, status: true, origin: true, sourceLinks: true, text: true, reviewedContentSha256: true, updatedAt: true } });
     if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Пояснение не найдено: возможно, его уже удалили. Обновите страницу.");
-    return { ...item, contributionKind: null };
+    return { ...item, version: formatEditorialVersion(item), contributionKind: null };
   }
   if (kind === "comment") {
-    const item = await prisma.expertComment.findUnique({ where: { id }, select: { authorId: true, fragmentId: true, status: true, origin: true, sourceLinks: true, text: true, kind: true, reviewedContentSha256: true } });
+    const item = await prisma.expertComment.findUnique({ where: { id }, select: { authorId: true, fragmentId: true, status: true, origin: true, sourceLinks: true, text: true, kind: true, reviewedContentSha256: true, updatedAt: true } });
     if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Комментарий не найден: возможно, его уже удалили. Обновите страницу.");
-    return { ...item, contributionKind: item.kind };
+    return { ...item, version: formatEditorialVersion(item), contributionKind: item.kind };
   }
   if (kind === "issue") {
-    const item = await prisma.issue.findUnique({ where: { id }, select: { fragmentId: true, status: true } });
+    const item = await prisma.issue.findUnique({ where: { id } });
     if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Запись не найдена: возможно, её уже удалили. Обновите страницу.");
-    return { ...item, authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
+    return { fragmentId: item.fragmentId, status: item.status, updatedAt: item.updatedAt, version: formatEditorialVersion(item, { withStatus: true }), authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
   }
   if (kind === "revision") {
-    const item = await prisma.proposedRevision.findUnique({ where: { id }, select: { fragmentId: true, status: true } });
+    const item = await prisma.proposedRevision.findUnique({ where: { id } });
     if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Предложенная редакция не найдена: возможно, её уже удалили. Обновите страницу.");
-    return { ...item, authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
+    return { fragmentId: item.fragmentId, status: item.status, updatedAt: item.updatedAt, version: formatEditorialVersion(item, { withStatus: true }), authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
   }
   throw new Error("Unsupported content kind");
 }

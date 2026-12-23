@@ -1,7 +1,8 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { startTransition, useActionState, useEffect, useRef, type FormEvent, type ReactNode } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { EDITORIAL_VERSION_FIELD } from "@/lib/editorial-version-field";
 import type { EditorialActionState } from "./editorial-action";
 
 const IDLE: EditorialActionState = { status: "idle" };
@@ -15,11 +16,16 @@ export function ActionForm({
   action,
   children,
   className,
+  doneMessage = "Сохранено.",
+  openedVersion,
   resetOnSuccess = false,
 }: {
   action: (state: EditorialActionState, formData: FormData) => Promise<EditorialActionState>;
   children: ReactNode;
   className?: string;
+  doneMessage?: string;
+  /** What the stored material looked like when the page was built; see `editorial-version.ts`. */
+  openedVersion?: string;
   /** For forms that add something: leave them empty for the next entry. */
   resetOnSuccess?: boolean;
 }) {
@@ -36,6 +42,21 @@ export function ActionForm({
     IDLE,
   );
   const formRef = useRef<HTMLFormElement>(null);
+  const [editedSince, setEditedSince] = useState<EditorialActionState | null>(null);
+  const basedOn = useRef(openedVersion);
+  const lastSent = useRef<string | null>(null);
+
+  // Any action refreshes the page, and with it `openedVersion`. Text typed here is still based on the
+  // older content then, so the new version is taken over only when this form shows the stored content
+  // or has just saved it. Otherwise the save would pass the check and erase another person's edit.
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) return;
+    const stored = readFields(form, "stored");
+    if (stored === readFields(form, "shown") || stored === lastSent.current) {
+      basedOn.current = openedVersion;
+    }
+  }, [openedVersion]);
 
   useEffect(() => {
     if (resetOnSuccess && state.status === "done") {
@@ -52,12 +73,25 @@ export function ActionForm({
       return;
     }
     const formData = new FormData(event.currentTarget);
+    if (basedOn.current !== undefined) {
+      formData.set(EDITORIAL_VERSION_FIELD, basedOn.current);
+    }
+    lastSent.current = readFields(event.currentTarget, "shown");
+    setEditedSince(null);
     startTransition(() => dispatch(formData));
   }
 
   return (
-    <form action={dispatch} aria-busy={isPending} className={className} onSubmit={submit} ref={formRef}>
+    <form action={dispatch} aria-busy={isPending} className={className} onInput={() => setEditedSince(state)} onSubmit={submit} ref={formRef}>
+      {openedVersion === undefined ? null : (
+        <input name={EDITORIAL_VERSION_FIELD} type="hidden" value={openedVersion} />
+      )}
       {children}
+      <div role="status">
+        {state.status === "done" && !isPending && editedSince !== state ? (
+          <p className="mt-3 text-sm font-medium text-emerald-800">{doneMessage}</p>
+        ) : null}
+      </div>
       {state.status === "failed" ? (
         <p className="mt-3 text-sm font-medium text-red-700" role="alert">
           {state.message}
@@ -65,4 +99,19 @@ export function ActionForm({
       ) : null}
     </form>
   );
+}
+
+/** The editable fields as text: `stored` as the server rendered them, `shown` as they are on screen. */
+function readFields(form: HTMLFormElement, source: "stored" | "shown") {
+  const fields = [...form.elements].flatMap((element) => {
+    if (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && element.type === "text")) {
+      return [[element.name, source === "stored" ? element.defaultValue : element.value]];
+    }
+    if (element instanceof HTMLSelectElement) {
+      const stored = [...element.options].find((option) => option.defaultSelected)?.value;
+      return [[element.name, source === "stored" ? (stored ?? "") : element.value]];
+    }
+    return [];
+  });
+  return JSON.stringify(fields.map(([name, value]) => [name, value.replace(/\r\n/g, "\n").trim()]));
 }
