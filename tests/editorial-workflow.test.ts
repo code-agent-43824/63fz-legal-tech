@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ReviewChecklistFields } from "../src/app/admin/review-checklist-fields";
 import type { EditorialActor } from "../src/lib/editorial-policy";
 import {
   assertEditorialDraftOrigin,
@@ -38,6 +42,31 @@ test("review checklist requires five explicit confirmations", () => {
   assert.deepEqual(readEditorialReviewChecklist(form), completeChecklist);
   form.delete("reviewVersion");
   assert.equal(readEditorialReviewChecklist(form).version, false);
+});
+
+// Found 2026-12-23: the forms named the checkboxes differently from the server, so nothing could be
+// published through them, while the test above passed because it set the server's names itself.
+test("the rendered checklist submits what the server reads", () => {
+  const labels = { factualAccuracy: "a", sources: "b", scope: "c", version: "d", responsibility: "e" };
+  const markup = renderToStaticMarkup(createElement(ReviewChecklistFields, { labels }));
+  const inputs = [...markup.matchAll(/<input[^>]*>/g)].map(([input]) => ({
+    name: input.match(/name="([^"]+)"/)?.[1] ?? "",
+    value: input.match(/value="([^"]+)"/)?.[1] ?? "",
+  }));
+  assert.equal(inputs.length, 5);
+
+  const form = new FormData();
+  for (const { name, value } of inputs) form.set(name, value);
+  assert.deepEqual(readEditorialReviewChecklist(form), completeChecklist);
+});
+
+test("both publication forms use the shared checklist", () => {
+  for (const page of ["fragments/[id]/page.tsx", "changes/page.tsx"]) {
+    const source = readFileSync(new URL(`../src/app/admin/${page}`, import.meta.url), "utf8");
+    const form = source.match(/<form action=\{publishReviewed\w+\}[\s\S]*?<\/form>/)?.[0] ?? "";
+    assert.match(form, /<ReviewChecklistFields /, page);
+    assert.doesNotMatch(form, /type="checkbox"/, page);
+  }
 });
 
 test("content hashes are deterministic and sensitive to reviewed fields", () => {

@@ -17,6 +17,15 @@ export type EditorialReviewChecklist = {
   responsibility: boolean;
 };
 
+/** Form field names of the checklist; the form and the server must both take them from here. */
+export const EDITORIAL_REVIEW_FIELD_NAMES: Record<keyof EditorialReviewChecklist, string> = {
+  factualAccuracy: "reviewFactualAccuracy",
+  sources: "reviewSources",
+  scope: "reviewScope",
+  version: "reviewVersion",
+  responsibility: "reviewResponsibility",
+};
+
 export function canSubmitEditorialReview(actor: EditorialActor, responsibleUserId: string | null, status: string) {
   return actor.kind === "user" && actor.role === "expert" && actor.id === responsibleUserId && (status === "draft" || status === "unpublished");
 }
@@ -31,11 +40,11 @@ export function canUnpublishEditorialContribution(actor: EditorialActor, respons
 
 export function readEditorialReviewChecklist(formData: FormData): EditorialReviewChecklist {
   return {
-    factualAccuracy: formData.get("reviewFactualAccuracy") === "yes",
-    sources: formData.get("reviewSources") === "yes",
-    scope: formData.get("reviewScope") === "yes",
-    version: formData.get("reviewVersion") === "yes",
-    responsibility: formData.get("reviewResponsibility") === "yes",
+    factualAccuracy: formData.get(EDITORIAL_REVIEW_FIELD_NAMES.factualAccuracy) === "yes",
+    sources: formData.get(EDITORIAL_REVIEW_FIELD_NAMES.sources) === "yes",
+    scope: formData.get(EDITORIAL_REVIEW_FIELD_NAMES.scope) === "yes",
+    version: formData.get(EDITORIAL_REVIEW_FIELD_NAMES.version) === "yes",
+    responsibility: formData.get(EDITORIAL_REVIEW_FIELD_NAMES.responsibility) === "yes",
   };
 }
 

@@ -4,6 +4,7 @@ import { getCurrentEditorialActor } from "@/lib/auth";
 import type { EditorialActor } from "@/lib/editorial-policy";
 import { withBasePath } from "@/lib/base-path";
 import { logoutAdmin } from "../../actions";
+import { ReviewChecklistFields } from "../../review-checklist-fields";
 import { createContent, deleteContent, publishReviewedContent, submitContentForReview, unpublishContent, updateContent } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -53,7 +54,7 @@ function Workflow({ actor, fragmentId, item, kind }: { actor: EditorialActor; fr
   const owner = actor.kind === "user" && actor.role === "expert" && actor.id === item.authorId;
   return <div className="mt-4 border-t border-slate-200 pt-4">
     {owner && (item.status === "draft" || item.status === "unpublished") ? <form action={submitContentForReview}><Hidden fragmentId={fragmentId} id={item.id} kind={kind} /><button className="rounded-md border border-slate-400 bg-white px-4 py-2 text-sm font-medium">Передать на проверку</button></form> : null}
-    {owner && item.status === "in_review" ? <form action={publishReviewedContent} className="rounded-md border border-emerald-200 bg-emerald-50 p-3"><p className="text-sm font-semibold">Проверка перед публикацией</p><div className="mt-2 grid gap-2">{[["factualAccuracy","Факты и трактовка проверены"],["sources","Источники проверены и достаточны"],["scope","Редакционный текст не выдан за официальный"],["version","Выбрана правильная редакция закона"],["responsibility","Я принимаю именную ответственность за публикацию"]].map(([name,label]) => <label className="flex gap-2 text-sm" key={name}><input name={name} required type="checkbox" value="yes" />{label}</label>)}</div><Hidden fragmentId={fragmentId} id={item.id} kind={kind} /><button className="mt-3 rounded-md bg-emerald-900 px-4 py-2 text-sm font-medium text-white">Опубликовать после проверки</button></form> : null}
+    {owner && item.status === "in_review" ? <form action={publishReviewedContent} className="rounded-md border border-emerald-200 bg-emerald-50 p-3"><p className="text-sm font-semibold">Проверка перед публикацией</p><ReviewChecklistFields labels={{ factualAccuracy: "Факты и трактовка проверены", sources: "Источники проверены и достаточны", scope: "Редакционный текст не выдан за официальный", version: "Выбрана правильная редакция закона", responsibility: "Я принимаю именную ответственность за публикацию" }} /><Hidden fragmentId={fragmentId} id={item.id} kind={kind} /><button className="mt-3 rounded-md bg-emerald-900 px-4 py-2 text-sm font-medium text-white">Опубликовать после проверки</button></form> : null}
     {(actor.role === "admin" || owner) && item.status === "published" ? <form action={unpublishContent}><Hidden fragmentId={fragmentId} id={item.id} kind={kind} /><button className="rounded-md border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-950">Снять с публикации</button></form> : null}
   </div>;
 }
