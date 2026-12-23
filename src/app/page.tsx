@@ -1,5 +1,6 @@
 import { getReaderData } from "@/lib/law-data";
 import { buildReaderView, parseReaderQuery } from "@/lib/reader-view";
+import { voidReaderEtagsOnFailure } from "@/lib/reader-http-cache";
 import { LawReader } from "@/app/law-reader";
 import { readerFontClass } from "@/app/reader-fonts";
 
@@ -15,7 +16,7 @@ export default async function Home({ searchParams }: HomeProps) {
 
   // The full snapshot stays cached per version; the view is narrowed here so the browser only
   // receives the fragments it actually renders.
-  const readerData = await getReaderData(version);
+  const readerData = await voidReaderEtagsOnFailure(() => getReaderData(version));
   const view = buildReaderView(readerData, parseReaderQuery(params));
 
   return (

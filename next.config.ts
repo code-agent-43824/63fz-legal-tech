@@ -7,6 +7,8 @@ const nextConfig: NextConfig = {
   basePath: normalizeBasePath(process.env.NEXT_PUBLIC_BASE_PATH),
   output: "standalone",
   poweredByHeader: false,
+  // Otherwise `src/proxy.ts` cannot tell a page from the router's request for a part of it.
+  skipProxyUrlNormalize: true,
   typedRoutes: false,
   async headers() {
     return [

@@ -96,6 +96,11 @@ integration test against a disposable database), db:ops:check and build.
   it. Cross-process invalidation depends on the unit's `PrivateTmp=no` (`docs/OPERATIONS.md`).
   A snapshot also expires when the next edition takes effect: "not yet in force" labels and flags
   are computed when it is built (`src/lib/version-label.ts`).
+- **Browsers revalidate the reader page by a version tag** (`src/proxy.ts`,
+  `src/lib/reader-http-cache.ts`) and get 304 without a render. Anything new that changes the public
+  page must change the tag too, and a page that differs between readers must not be tagged at all.
+- **A new admin action needs a case in `tests/admin-access.integration.test.ts`**; the test fails on an
+  exported action, a `"use server"` file or a route it does not know.
 - **An edition takes effect by its date, not by import.** The importer refuses `--set-current` for
   an edition whose effective date is ahead, and such an edition does not become current on its
   own when the date comes: the operator re-runs the importer with `--set-current` then.
