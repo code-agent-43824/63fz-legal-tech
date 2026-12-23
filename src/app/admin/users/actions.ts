@@ -2,7 +2,7 @@
 
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { readOptionalShortText, readRecordId, readRequiredText } from "@/lib/admin-validation";
+import { readNewPassword, readOptionalShortText, readRecordId, readRequiredText } from "@/lib/admin-validation";
 import { recordEditorialAudit } from "@/lib/editorial-audit";
 import { EditorialInputError } from "@/lib/editorial-input-error";
 import { hashEditorialPassword } from "@/lib/editorial-password";
@@ -16,7 +16,7 @@ export const createExpert = editorialAction(async (formData) => {
   const username = assertEditorialUsername(readRequiredText(formData, "username", 50));
   const displayName = readRequiredText(formData, "displayName", 300);
   const professionalTitle = readOptionalShortText(formData, "professionalTitle");
-  const passwordHash = await hashEditorialPassword(readRequiredText(formData, "password", 200));
+  const passwordHash = await hashEditorialPassword(readNewPassword(formData, "password"));
 
   const user = await prisma.editorialUser
     .create({ data: { username, displayName, professionalTitle, passwordHash, role: "expert" } })
@@ -72,7 +72,7 @@ export const updateExpert = editorialAction(async (formData) => {
 export const resetExpertPassword = editorialAction(async (formData) => {
   const actor = await requireAdministrator();
   const id = readRecordId(formData, "id");
-  const passwordHash = await hashEditorialPassword(readRequiredText(formData, "password", 200));
+  const passwordHash = await hashEditorialPassword(readNewPassword(formData, "password"));
   const user = await prisma.editorialUser.update({
     where: { id, role: "expert" },
     data: { passwordHash },

@@ -1,4 +1,5 @@
 import { EditorialInputError } from "@/lib/editorial-input-error";
+import { parseSafeSourceLinks } from "@/lib/source-links";
 
 const PUBLICATION_STATUSES = ["draft", "published"] as const;
 const CONTENT_KINDS = ["explanation", "comment", "issue", "revision"] as const;
@@ -92,12 +93,21 @@ export function readOptionalText(formData: FormData, key: string, maxLength = MA
   if (!value) {
     return null;
   }
-  assertMaxLength(value, key, maxLength);
+  assertStorableText(value, key, maxLength);
   return value;
 }
 
 export function readOptionalShortText(formData: FormData, key: string) {
   return readOptionalText(formData, key, MAX_SHORT_TEXT_LENGTH);
+}
+
+/** Read as typed: the login form does not trim, so a trimmed password would never match. */
+export function readNewPassword(formData: FormData, key: string) {
+  const value = String(formData.get(key) ?? "");
+  if (value && value !== value.trim()) {
+    throw fieldError(key, "уберите пробелы в начале и в конце");
+  }
+  return readRequired(formData, key, MAX_SHORT_TEXT_LENGTH);
 }
 
 export function readOptionalSourceLinks(formData: FormData, key: string) {
@@ -134,11 +144,15 @@ function readRequired(formData: FormData, key: string, maxLength: number) {
     throw fieldError(key, "заполните поле");
   }
 
-  assertMaxLength(value, key, maxLength);
+  assertStorableText(value, key, maxLength);
   return value;
 }
 
-function assertMaxLength(value: string, key: string, maxLength: number) {
+function assertStorableText(value: string, key: string, maxLength: number) {
+  // PostgreSQL cannot store a NUL character in text.
+  if (value.includes("\u0000")) {
+    throw fieldError(key, "недопустимые символы");
+  }
   if (value.length > maxLength) {
     throw fieldError(key, `не больше ${maxLength} символов, сейчас ${value.length}`);
   }
@@ -152,15 +166,14 @@ function validateSourceLinkText(value: string, key: string) {
     }
   }
 
-  const urlMatches = value.match(/https:\/\/[^\s<>"')]+/gi) ?? [];
-  for (const url of urlMatches) {
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol !== "https:") {
-        throw new Error("invalid protocol");
-      }
-    } catch {
-      throw fieldError(key, "есть неверная ссылка");
+  // The reader shows only https links, so a line without one would vanish without a word.
+  for (const line of value.split("\n").map((item) => item.trim()).filter(Boolean)) {
+    if (parseSafeSourceLinks(line).length === 0) {
+      throw fieldError(key, `в строке «${shorten(line)}» нет ссылки, которая начинается с https://`);
     }
   }
+}
+
+function shorten(value: string) {
+  return value.length > 60 ? `${value.slice(0, 60)}…` : value;
 }

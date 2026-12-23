@@ -48,6 +48,11 @@ export function readEditorialReviewChecklist(formData: FormData): EditorialRevie
   };
 }
 
+/** A change explanation without any of its texts would be published with nothing to read. */
+export function hasChangeExplanationText(item: { reason: string | null; purpose: string | null; practicalMeaning: string | null }) {
+  return [item.reason, item.purpose, item.practicalMeaning].some((text) => text?.trim());
+}
+
 export function hashEditorialContent(parts: Array<string | null | undefined>) {
   return createHash("sha256")
     .update(parts.map((part) => part?.trim() ?? "").join("\u0000"))
