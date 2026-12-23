@@ -1,9 +1,8 @@
 "use server";
 
-import { redirect } from "next/navigation";
+import { redirectFromAction } from "@/lib/action-redirect";
 import { clearAdminSession, getCurrentEditorialSession } from "@/lib/auth";
 import { recordEditorialAudit } from "@/lib/editorial-audit";
-import { withBasePath } from "@/lib/base-path";
 
 export async function logoutAdmin() {
   const session = await getCurrentEditorialSession();
@@ -17,5 +16,5 @@ export async function logoutAdmin() {
     });
   }
   await clearAdminSession();
-  redirect(withBasePath("/admin/login"));
+  await redirectFromAction("/admin/login");
 }

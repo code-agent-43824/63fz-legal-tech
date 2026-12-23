@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
 import { headers } from "next/headers";
+import { redirectFromAction } from "@/lib/action-redirect";
 import {
   checkAdminLoginRateLimit,
   authenticateEditorialUser,
@@ -12,7 +12,6 @@ import {
   verifyAdminPassword,
 } from "@/lib/auth";
 import { recordEditorialAudit } from "@/lib/editorial-audit";
-import { withBasePath } from "@/lib/base-path";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +31,7 @@ export default async function AdminLoginPage({
     const rateLimit = checkAdminLoginRateLimit(rateLimitKey);
 
     if (!rateLimit.allowed) {
-      redirect(withBasePath("/admin/login?error=rate"));
+      return redirectFromAction("/admin/login?error=rate");
     }
 
     const isEnvironmentAdmin = !username || username === "admin";
@@ -42,7 +41,7 @@ export default async function AdminLoginPage({
 
     if ((isEnvironmentAdmin && !verifyAdminPassword(password)) || (!isEnvironmentAdmin && !editorialUser)) {
       recordAdminLoginFailure(rateLimitKey);
-      redirect(withBasePath("/admin/login?error=1"));
+      return redirectFromAction("/admin/login?error=1");
     }
 
     recordAdminLoginSuccess(rateLimitKey);
@@ -61,7 +60,7 @@ export default async function AdminLoginPage({
         entityType: "session",
       });
     }
-    redirect(withBasePath("/admin"));
+    await redirectFromAction("/admin");
   }
 
   return (
