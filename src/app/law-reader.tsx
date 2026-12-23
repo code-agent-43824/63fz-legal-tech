@@ -6,11 +6,25 @@ import {
   useEffect,
   useMemo,
   useOptimistic,
+  useRef,
   useState,
   useTransition,
 } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  findArticle,
+  findNeighbourArticles,
+  fragmentPlace,
+  groupByArticle,
+  HISTORY_STATUS_LABELS,
+  historySummary,
+  lowerFirst,
+  splitArticleTitle,
+  splitFragmentNumber,
+  type FragmentGroup,
+  type FragmentLine,
+} from "@/lib/fragment-layout";
 import type { ReaderFragment, ReaderTocItem, ReaderVersion } from "@/lib/law-data";
 import { formatLawReferenceLabel, type LawReference } from "@/lib/law-references";
 import type { ReaderSearchResult } from "@/lib/reader-search";
@@ -33,14 +47,6 @@ import { submitChangeFeedback, type ChangeFeedbackResult } from "@/app/feedback-
 type ViewMode = ReaderViewMode;
 type TocNode = ReaderTocItem & { children: TocNode[] };
 
-const TYPE_LABELS: Record<string, string> = {
-  law: "Закон",
-  article: "Статья",
-  part: "Часть",
-  point: "Пункт",
-  paragraph: "Абзац",
-};
-
 export function LawReader({ view }: { view: ReaderView }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -58,7 +64,12 @@ export function LawReader({ view }: { view: ReaderView }) {
     () => new Map(view.toc.map((item) => [item.stableId, item])),
     [view.toc],
   );
-  const selectedItem = selectedStableId ? tocByStableId.get(selectedStableId) : null;
+  // The title block stands for the root of the tree, so the contents start with the articles.
+  const contents =
+    tree.length === 1 && tree[0].type === "law" && tree[0].children.length > 0
+      ? tree[0].children
+      : tree;
+  const focusedArticle = findArticle(selectedStableId, tocByStableId);
   const [expandedStableIds, setExpandedStableIds] = useState<Set<string>>(
     () => new Set(getDefaultExpandedStableIds(tree, selectedStableId)),
   );
@@ -83,13 +94,28 @@ export function LawReader({ view }: { view: ReaderView }) {
     () => view.versions.find((version) => version.id === view.currentVersionId) ?? null,
     [view.currentVersionId, view.versions],
   );
-  // Filtering and search now happen on the server; these arrive ready to render.
-  const searchResults = view.searchResults;
-  const filteredFragments = view.fragments;
   const hasChangeFilters = view.hasChangeFilters;
-  const hasVisibleSupplementalContent = filteredFragments.some((fragment) =>
-    hasSupplementalContent(fragment),
+  const groups = useMemo(
+    () => groupByArticle(view.fragments, tocByStableId),
+    [tocByStableId, view.fragments],
   );
+
+  // The search field and the contents stay on screen while the text is scrolled, so their answer may
+  // arrive above the visible part. Bring it into view, but leave the first paint to the browser.
+  const answerKey = `${mode === "focus" ? selectedStableId : ""}|${searchQuery}`;
+  const shownAnswer = useRef(answerKey);
+  useEffect(() => {
+    if (shownAnswer.current === answerKey) {
+      return;
+    }
+    const isNewSearch = !shownAnswer.current.endsWith(`|${searchQuery}`);
+    shownAnswer.current = answerKey;
+    if (isNewSearch ? searchQuery : mode === "focus") {
+      document
+        .getElementById(isNewSearch ? "search-results" : "law")
+        ?.scrollIntoView({ block: "start" });
+    }
+  }, [answerKey, mode, searchQuery]);
 
   useEffect(() => {
     document.body.classList.toggle("overflow-hidden", isTocOpen);
@@ -129,7 +155,7 @@ export function LawReader({ view }: { view: ReaderView }) {
       { rootMargin: "-20% 0px -65% 0px", threshold: [0, 0.1, 0.35] },
     );
 
-    for (const fragment of filteredFragments) {
+    for (const fragment of view.fragments) {
       const element = document.getElementById(fragment.id);
       if (element) {
         observer.observe(element);
@@ -137,7 +163,7 @@ export function LawReader({ view }: { view: ReaderView }) {
     }
 
     return () => observer.disconnect();
-  }, [filteredFragments, mode, selectedStableId]);
+  }, [mode, selectedStableId, view.fragments]);
 
   // A link that carries only `#anchor` (every link shared before the feed was paged) lands on the
   // first page, where most fragments are not. Ask the server for the page that holds the anchor.
@@ -227,6 +253,12 @@ export function LawReader({ view }: { view: ReaderView }) {
     startTransition(() => router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false }));
   }
 
+  function openSearch() {
+    setTocOpen(false);
+    window.scrollTo({ top: 0 });
+    document.getElementById("law-search")?.focus({ preventScroll: true });
+  }
+
   function clearSearch() {
     const params = new URLSearchParams(searchParams.toString());
     params.delete("q");
@@ -250,16 +282,19 @@ export function LawReader({ view }: { view: ReaderView }) {
     });
   }
 
-  function getFragmentPermalink(fragment: ReaderFragment) {
+  function getPermalink(node: { id: string; stableId: string }) {
     const versionId =
       view.selectedVersionId && view.selectedVersionId !== view.currentVersionId
         ? view.selectedVersionId
         : null;
-    return buildFragmentPermalink(
-      pathname,
-      { anchor: fragment.id, stableId: fragment.stableId },
-      versionId,
-    );
+    return buildFragmentPermalink(pathname, { anchor: node.id, stableId: node.stableId }, versionId);
+  }
+
+  function getArticleHref(article: ReaderTocItem) {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("mode", "focus");
+    params.set("node", article.stableId);
+    return buildReaderHref(pathname, params, "law");
   }
 
   function getChangeHref(fragment: ReaderFragment, entry: ReaderFragment["changeHistory"][number]) {
@@ -314,283 +349,246 @@ export function LawReader({ view }: { view: ReaderView }) {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur">
+      {/* Below `lg` the search row scrolls away and only the contents and the edition stay. */}
+      <header className="sticky -top-14 z-40 border-b border-neutral-950 bg-white lg:top-0">
         {isNavigating ? (
           <div
             aria-hidden="true"
-            className="absolute inset-x-0 bottom-0 h-0.5 animate-pulse bg-blue-600"
+            className="absolute inset-x-0 bottom-0 h-0.5 animate-pulse bg-neutral-950"
             data-testid="reader-navigation-progress"
           />
         ) : null}
         <span className="sr-only" role="status">
           {isNavigating ? "Загрузка…" : ""}
         </span>
-        <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-3 px-3 sm:px-5">
+        <div className="mx-auto flex w-full max-w-[1180px] flex-wrap items-center gap-3 px-5 py-3 lg:flex-nowrap">
+          <span className="law-text mr-3 hidden shrink-0 text-lg font-bold lg:inline">63-ФЗ</span>
           <button
             aria-expanded={isTocOpen}
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 lg:hidden"
             aria-label="Открыть оглавление"
+            className={`${CONTROL_CLASS} shrink-0 border-neutral-950 px-3.5 lg:hidden`}
             onClick={() => setTocOpen(true)}
             type="button"
           >
-            <span aria-hidden="true">☰</span>
-            <span className="hidden sm:inline">Оглавление</span>
+            Оглавление
           </button>
-          <h1 className="flex shrink-0 items-baseline gap-2 md:min-w-0 md:shrink">
-            <span className="law-text shrink-0 text-lg font-bold tracking-tight">63-ФЗ</span>
-            <span className="hidden truncate text-sm text-slate-500 md:block">
-              Об электронной подписи
-            </span>
-          </h1>
+          <label className="sr-only" htmlFor="version-select">
+            Редакция
+          </label>
+          <select
+            className={`${CONTROL_CLASS} min-w-0 flex-1 px-2.5 lg:w-[440px] lg:flex-none`}
+            disabled={view.versions.length <= 1}
+            id="version-select"
+            onChange={(event) => updateVersion(event.target.value)}
+            value={view.selectedVersionId ?? ""}
+          >
+            {view.versions.length > 0 ? (
+              view.versions.map((version) => (
+                <option key={version.id} value={version.id}>
+                  {version.label}
+                  {version.isCurrent ? " · текущая" : ""}
+                </option>
+              ))
+            ) : (
+              <option value="">Текущая редакция</option>
+            )}
+          </select>
           {view.isDemo ? (
-            <span className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+            <span className="shrink-0 border border-neutral-950 px-2 py-0.5 text-xs font-bold">
               DEMO DATA
             </span>
           ) : null}
-          <div className="ml-auto flex min-w-0 items-center">
-            <label className="sr-only" htmlFor="version-select">
-              Редакция
+          <form
+            className="order-first flex w-full min-w-0 lg:order-none lg:ml-auto lg:w-[380px]"
+            onSubmit={submitSearch}
+            role="search"
+          >
+            <label className="sr-only" htmlFor="law-search">
+              Поиск по закону
             </label>
-            <select
-              className="h-9 w-full min-w-0 max-w-[45vw] rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900 sm:max-w-[240px]"
-              disabled={view.versions.length <= 1}
-              id="version-select"
-              onChange={(event) => updateVersion(event.target.value)}
-              value={view.selectedVersionId ?? ""}
+            <input
+              className={`${CONTROL_CLASS} min-w-0 flex-1 border-r-0 px-2.5`}
+              defaultValue={searchQuery}
+              id="law-search"
+              key={searchQuery}
+              name="q"
+              placeholder="Поиск по закону"
+              type="search"
+            />
+            <button
+              className={`${CONTROL_CLASS} shrink-0 border-neutral-950 px-3.5 hover:bg-neutral-100`}
+              type="submit"
             >
-              {view.versions.length > 0 ? (
-                view.versions.map((version) => (
-                  <option key={version.id} value={version.id}>
-                    {version.label}
-                    {version.isCurrent ? " · текущая" : ""}
-                  </option>
-                ))
-              ) : (
-                <option value="">Текущая редакция</option>
-              )}
-            </select>
-          </div>
+              Найти
+            </button>
+          </form>
         </div>
       </header>
+
+      <div className="law-text px-5 pb-6 pt-8 text-center lg:pb-9 lg:pt-11">
+        <p className="tracking-[0.04em]">РОССИЙСКАЯ ФЕДЕРАЦИЯ</p>
+        <p className="mt-1 tracking-[0.04em]">ФЕДЕРАЛЬНЫЙ ЗАКОН</p>
+        <h1 className="mt-3.5 text-[30px] font-bold leading-[1.15] lg:text-[44px]">
+          Об электронной подписи
+        </h1>
+        <p className="mt-3.5">6 апреля 2011 г. N 63-ФЗ</p>
+      </div>
+      <ReaderMetadata
+        changeSummary={view.changeSummary}
+        currentVersion={currentVersion}
+        selectedVersion={selectedVersion}
+      />
 
       {isTocOpen ? (
         <button
           aria-label="Закрыть оглавление"
-          className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden"
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
           onClick={() => setTocOpen(false)}
           type="button"
         />
       ) : null}
 
-      <section className="mx-auto grid w-full max-w-6xl gap-6 px-3 py-5 sm:px-5 sm:py-6 lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]">
-      <aside className={asideClass(isTocOpen)}>
-        <div className="flex items-center justify-between border-b border-slate-200 p-3 lg:hidden">
-          <span className="text-sm font-semibold text-slate-900">Навигация</span>
-          <button
-            className="h-8 rounded-md border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            onClick={() => setTocOpen(false)}
-            type="button"
-          >
-            Закрыть
-          </button>
-        </div>
-        {view.currentVersionId &&
-        view.selectedVersionId &&
-        view.selectedVersionId !== view.currentVersionId ? (
-          <div className="border-b border-slate-200 p-4">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Сравнение с текущей редакцией
-            </h2>
-            {/* The counts are taken from the selected edition towards the current one. For an
-                edition not yet in force the change runs the other way: what the current edition
-                lacks is being introduced, what only the current edition has is being removed. */}
-            {selectedVersion?.notYetInForce ? (
-              <div className="mt-2 grid grid-cols-2 gap-2 text-center text-[11px] text-slate-600 md:grid-cols-4">
-                <VersionStat label="Без изменений" value={view.changeSummary.unchanged} />
-                <VersionStat label="Изменяется" value={view.changeSummary.changed} />
-                <VersionStat label="Вводится" value={view.changeSummary.deleted} />
-                <VersionStat label="Исключается" value={view.changeSummary.introduced} />
-              </div>
-            ) : (
-              <div className="mt-2 grid grid-cols-2 gap-2 text-center text-[11px] text-slate-600 md:grid-cols-4">
-                <VersionStat label="Без изменений" value={view.changeSummary.unchanged} />
-                <VersionStat label="Изменено" value={view.changeSummary.changed} />
-                <VersionStat label="Введено" value={view.changeSummary.introduced} />
-                <VersionStat label="Удалено" value={view.changeSummary.deleted} />
-              </div>
-            )}
+      <section className="mx-auto grid w-full max-w-[1180px] gap-x-[72px] px-5 pb-16 pt-8 lg:grid-cols-[280px_minmax(0,1fr)] lg:pt-11">
+        <aside className={asideClass(isTocOpen)}>
+          <div className="mb-4 flex items-center justify-between gap-3 border-b border-neutral-950 pb-3 lg:hidden">
+            <button className={LINK_CLASS} onClick={openSearch} type="button">
+              Поиск по закону
+            </button>
+            <button className={LINK_CLASS} onClick={() => setTocOpen(false)} type="button">
+              Закрыть
+            </button>
           </div>
-        ) : null}
-
-        <div className="p-4">
-          <div>
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-              Оглавление
-            </h2>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
-              Дерево закона с раскрытием до частей и пунктов.
-            </p>
-          </div>
-
-          <div className="mt-4 grid grid-cols-2 gap-2 rounded-md bg-slate-100 p-1 text-sm">
+          <h2 className="law-text text-lg font-bold">Содержание</h2>
+          <div className="mt-2 flex gap-5">
             <button
+              aria-pressed={mode === "feed"}
               className={modeButtonClass(mode === "feed")}
               onClick={() => updateMode("feed")}
               type="button"
             >
-              Лента
+              Весь закон
             </button>
             <button
+              aria-pressed={mode === "focus"}
               className={modeButtonClass(mode === "focus")}
               onClick={() => updateMode("focus")}
               type="button"
             >
-              Фокус
+              По статьям
             </button>
           </div>
-
-          <div className="mt-3 flex gap-2">
-            <button
-              className="h-8 flex-1 rounded-md border border-slate-200 px-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              onClick={expandAll}
-              type="button"
-            >
+          <nav aria-label="Оглавление закона" className="mt-3">
+            <ul>
+              {contents.map((node) => (
+                <TocTreeNode
+                  activeStableId={tocActiveStableId}
+                  expandedStableIds={visibleExpandedStableIds}
+                  key={node.stableId}
+                  node={node}
+                  onSelect={selectNode}
+                  onToggle={toggleNode}
+                  parentTitle={null}
+                />
+              ))}
+            </ul>
+          </nav>
+          <div className="mt-4 flex gap-5 border-t border-neutral-950 pt-3">
+            <button className={LINK_CLASS} onClick={expandAll} type="button">
               Раскрыть всё
             </button>
-            <button
-              className="h-8 flex-1 rounded-md border border-slate-200 px-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              onClick={collapseAll}
-              type="button"
-            >
+            <button className={LINK_CLASS} onClick={collapseAll} type="button">
               Свернуть
             </button>
           </div>
-        </div>
+        </aside>
 
-        <ReaderSearch
-          onClear={clearSearch}
-          onNavigate={() => setTocOpen(false)}
-          onSubmit={submitSearch}
-          resultHref={getSearchResultHref}
-          results={searchResults}
-          searchQuery={searchQuery}
-          total={view.searchTotal}
-        />
-
-        <ChangeFilterPanel
-          filters={changeFilters}
-          hasFilters={hasChangeFilters}
-          onClear={clearChangeFilters}
-          onUpdate={updateChangeFilter}
-          versions={view.versions}
-        />
-
-        <nav aria-label="Оглавление закона" className="border-t border-slate-200 p-3">
-          {tree.map((node) => (
-            <TocTreeNode
-              activeStableId={tocActiveStableId}
-              expandedStableIds={visibleExpandedStableIds}
-              key={node.stableId}
-              node={node}
-              onSelect={selectNode}
-              onToggle={toggleNode}
-              selectedStableId={selectedStableId}
-            />
-          ))}
-        </nav>
-      </aside>
-
-      <div
-        aria-busy={isNavigating}
-        className={`min-w-0 transition-opacity ${isNavigating ? "opacity-60" : ""}`}
-        id="law"
-      >
-        <div className="mb-5 rounded-md border border-slate-200 bg-white p-4">
-          <div className="flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div className="min-w-0">
-              <p className="wrap-anywhere text-xs font-semibold uppercase tracking-wide text-slate-500">
-                {view.selectedVersionLabel ?? "Текущая редакция"} ·{" "}
-                {mode === "focus" ? "режим фокуса" : "режим ленты"}
-              </p>
-              <h2 className="wrap-anywhere mt-1 text-lg font-semibold text-slate-950">
-                {mode === "focus"
-                  ? (selectedItem?.title ?? "Выбранный фрагмент")
-                  : "Весь закон одной лентой"}
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-slate-600">
-                {mode === "focus"
-                  ? "Показывается выбранный узел дерева и его дочерние фрагменты."
-                  : "Переходы из оглавления прокручивают длинный текст к нужному месту."}
-              </p>
-            </div>
-            {mode === "focus" ? (
-              <button
-                className="h-10 shrink-0 rounded-md border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                onClick={() => updateMode("feed")}
-                type="button"
-              >
-                Показать всё
-              </button>
-            ) : null}
-          </div>
-          <ReaderMetadata currentVersion={currentVersion} selectedVersion={selectedVersion} />
-        </div>
-
-        {filteredFragments.length > 0 ? (
-          <>
-            {!hasVisibleSupplementalContent ? (
-              <div className="mb-5 rounded-md border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
-                Для выбранной области пока нет опубликованных редакционных секций.
-              </div>
-            ) : null}
-            {hasChangeFilters ? (
-              <div className="mb-5 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950">
-                История отфильтрована: {filteredFragments.length} фрагментов в текущей области.
-              </div>
-            ) : null}
-            <div className="space-y-5">
-              {filteredFragments.map((fragment) => (
-                <FragmentArticle
-                  changeHref={getChangeHref}
-                  fragment={fragment}
-                  key={fragment.id}
-                  notYetInForce={Boolean(selectedVersion?.notYetInForce)}
-                  permalink={getFragmentPermalink(fragment)}
-                  selectedChangeId={selectedChangeId}
-                />
-              ))}
-            </div>
-            <FeedPagination
-              pageHref={getPageHref}
-              pagination={view.pagination}
-            />
-          </>
-        ) : view.missingNode ? (
-          <MissingNodeNotice
-            missing={view.missingNode}
-            onOpenArticle={(stableId) => replaceUrl("focus", stableId)}
-            onShowAll={() => replaceUrl("feed", null)}
+        <div
+          aria-busy={isNavigating}
+          className={`min-w-0 max-w-[720px] scroll-mt-20 transition-opacity ${isNavigating ? "opacity-60" : ""}`}
+          id="law"
+        >
+          <SearchResults
+            onClear={clearSearch}
+            resultHref={getSearchResultHref}
+            results={view.searchResults}
+            searchQuery={searchQuery}
+            total={view.searchTotal}
           />
-        ) : (
-          <div className="rounded-md border border-slate-200 bg-white p-8 text-sm text-slate-600">
-            {hasChangeFilters
-              ? "По выбранным фильтрам истории изменений ничего не найдено."
-              : "В выбранном узле нет отображаемого текста. Выберите статью, часть или пункт ниже по дереву."}
-          </div>
-        )}
-      </div>
+          <ChangeFilterPanel
+            filters={changeFilters}
+            onUpdate={updateChangeFilter}
+            versions={view.versions}
+          />
+          {hasChangeFilters ? (
+            <p className="mb-8 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[15px]" role="status">
+              <strong>Показаны только изменённые фрагменты: {view.fragments.length}</strong>
+              <button className={LINK_CLASS} onClick={clearChangeFilters} type="button">
+                Сбросить отбор
+              </button>
+            </p>
+          ) : null}
+          {mode === "focus" ? (
+            <p className="mb-6 text-[15px] lg:hidden">
+              <button className={LINK_CLASS} onClick={() => updateMode("feed")} type="button">
+                Показать весь закон
+              </button>
+            </p>
+          ) : null}
+
+          {groups.length > 0 ? (
+            <>
+              <div className="space-y-12">
+                {groups.map((group) => (
+                  <ArticleSection
+                    changeHref={getChangeHref}
+                    group={group}
+                    key={group.lines[0].fragment.id}
+                    notYetInForce={Boolean(selectedVersion?.notYetInForce)}
+                    openHistory={hasChangeFilters}
+                    permalink={getPermalink}
+                    selectedChangeId={selectedChangeId}
+                  />
+                ))}
+              </div>
+              <FeedPagination pageHref={getPageHref} pagination={view.pagination} />
+            </>
+          ) : view.missingNode ? (
+            <MissingNodeNotice
+              missing={view.missingNode}
+              onOpenArticle={(stableId) => replaceUrl("focus", stableId)}
+              onShowAll={() => replaceUrl("feed", null)}
+            />
+          ) : (
+            <p className="border-y border-neutral-400 py-5">
+              {hasChangeFilters
+                ? "По выбранным условиям изменений не найдено."
+                : "В выбранном разделе нет текста. Выберите статью, часть или пункт в содержании."}
+            </p>
+          )}
+          {mode === "focus" && focusedArticle ? (
+            <ArticleNavigation
+              articleHref={getArticleHref}
+              neighbours={findNeighbourArticles(view.toc, focusedArticle.stableId)}
+            />
+          ) : null}
+        </div>
       </section>
     </>
   );
 }
 
+const LINK_CLASS = "text-[#1c3f75] underline underline-offset-4 hover:text-black";
+// 16 px keeps iOS from zooming the page in when a field takes focus.
+const CONTROL_CLASS = "h-11 rounded-none border border-neutral-500 bg-white text-base text-neutral-950";
+
 function asideClass(isOpen: boolean) {
-  const mobile = `fixed inset-y-0 left-0 z-50 w-[85vw] max-w-sm transform overflow-auto border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 ${
-    isOpen ? "translate-x-0" : "-translate-x-full"
+  // `invisible` keeps the links of the closed drawer out of the keyboard order.
+  const mobile = `fixed inset-y-0 left-0 z-50 w-[85vw] max-w-sm overflow-auto border-r border-neutral-950 bg-white p-5 transition-[transform,visibility] duration-200 ${
+    isOpen ? "translate-x-0" : "invisible -translate-x-full"
   }`;
   const desktop =
-    "lg:sticky lg:inset-auto lg:top-[4.5rem] lg:z-auto lg:w-auto lg:max-w-none lg:translate-x-0 lg:rounded-md lg:border lg:shadow-none lg:max-h-[calc(100vh-5.5rem)]";
-  return `min-w-0 ${mobile} ${desktop}`;
+    "lg:visible lg:sticky lg:inset-auto lg:top-[5.5rem] lg:z-auto lg:max-h-[calc(100vh-6.5rem)] lg:w-auto lg:max-w-none lg:translate-x-0 lg:self-start lg:border-0 lg:p-0 lg:pr-2";
+  return `min-w-0 text-[15px] leading-[1.4] ${mobile} ${desktop}`;
 }
 
 // Shown instead of an empty focus view when the edition has no such node, so a reader who switched
@@ -614,27 +612,45 @@ function MissingNodeNotice({
         : `Статьи ${article.number} в этой редакции нет.`;
 
   return (
-    <div className="rounded-md border border-amber-200 bg-amber-50 p-6 text-sm text-amber-950">
-      <p>{message}</p>
-      <div className="mt-4 flex flex-wrap gap-2">
+    <div className="border-y border-neutral-950 py-5">
+      <p className="law-text text-lg font-bold">{message}</p>
+      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
         {article && !missing.isArticle && article.existsInVersion ? (
-          <button
-            className="rounded-md border border-amber-300 bg-white px-3 py-1.5 font-medium hover:bg-amber-100"
-            onClick={() => onOpenArticle(article.stableId)}
-            type="button"
-          >
+          <button className={LINK_CLASS} onClick={() => onOpenArticle(article.stableId)} type="button">
             Открыть статью {article.number}
           </button>
         ) : null}
-        <button
-          className="rounded-md border border-amber-300 bg-white px-3 py-1.5 font-medium hover:bg-amber-100"
-          onClick={onShowAll}
-          type="button"
-        >
+        <button className={LINK_CLASS} onClick={onShowAll} type="button">
           Показать весь закон
         </button>
       </div>
     </div>
+  );
+}
+
+const BOTTOM_NAV_CLASS =
+  "mt-10 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-t border-neutral-950 pt-3.5";
+
+function ArticleNavigation({
+  articleHref,
+  neighbours: { next, previous },
+}: {
+  articleHref: (article: ReaderTocItem) => string;
+  neighbours: ReturnType<typeof findNeighbourArticles>;
+}) {
+  return (
+    <nav aria-label="Соседние статьи" className={BOTTOM_NAV_CLASS}>
+      {previous ? (
+        <a className={LINK_CLASS} href={articleHref(previous)} rel="prev">
+          ← Статья {splitArticleTitle(previous.title).number}
+        </a>
+      ) : null}
+      {next ? (
+        <a className={`${LINK_CLASS} ml-auto`} href={articleHref(next)} rel="next">
+          Статья {splitArticleTitle(next.title).number} →
+        </a>
+      ) : null}
+    </nav>
   );
 }
 
@@ -649,21 +665,13 @@ function FeedPagination({
     return null;
   }
 
-  const { page, pageCount, showingAll, totalFragments } = pagination;
+  const { page, pageCount, showingAll } = pagination;
 
   if (showingAll) {
     return (
-      <nav
-        aria-label="Постраничная навигация"
-        className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 bg-white px-4 py-3 text-sm"
-      >
-        <span className="text-slate-600">
-          Показан весь закон — {totalFragments} фрагментов на одной странице.
-        </span>
-        <a
-          className="rounded-md border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
-          href={pageHref(1)}
-        >
+      <nav aria-label="Постраничная навигация" className={BOTTOM_NAV_CLASS}>
+        <span>Показан весь закон на одной странице.</span>
+        <a className={LINK_CLASS} href={pageHref(1)}>
           Вернуться к постраничному чтению
         </a>
       </nav>
@@ -671,136 +679,92 @@ function FeedPagination({
   }
 
   return (
-    <nav
-      aria-label="Постраничная навигация"
-      className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 bg-white px-4 py-3 text-sm"
-    >
-      <div className="flex items-center gap-2">
+    <nav aria-label="Постраничная навигация" className={BOTTOM_NAV_CLASS}>
+      <span className="flex flex-wrap items-baseline gap-x-5 gap-y-2">
         {page > 1 ? (
-          <a
-            className="rounded-md border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
-            href={pageHref(page - 1)}
-            rel="prev"
-          >
+          <a className={LINK_CLASS} href={pageHref(page - 1)} rel="prev">
             ← Назад
           </a>
         ) : null}
+        <span>
+          Страница {page} из {pageCount}
+        </span>
         {page < pageCount ? (
-          <a
-            className="rounded-md border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
-            href={pageHref(page + 1)}
-            rel="next"
-          >
+          <a className={LINK_CLASS} href={pageHref(page + 1)} rel="next">
             Дальше →
           </a>
         ) : null}
-      </div>
-      <span className="text-slate-600">
-        Страница {page} из {pageCount}
       </span>
       <a
-        className="text-blue-700 underline-offset-4 hover:underline"
+        className={LINK_CLASS}
         href={pageHref("all")}
-        title="Откроет весь текст закона одной страницей — удобно для поиска по странице, но заметно тяжелее"
+        title="Удобно для поиска по странице, но открывается дольше"
       >
-        Показать весь закон одной страницей
+        Весь закон одной страницей
       </a>
     </nav>
   );
 }
 
-function VersionStat({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-md border border-slate-200 bg-slate-50 px-2 py-2">
-      <div className="text-sm font-semibold text-slate-950">{value}</div>
-      <div>{label}</div>
-    </div>
-  );
-}
-
-function ReaderSearch({
+function SearchResults({
   onClear,
-  onNavigate,
-  onSubmit,
   resultHref,
   results,
   searchQuery,
   total,
 }: {
   onClear: () => void;
-  onNavigate: () => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   resultHref: (result: ReaderSearchResult) => string;
   results: ReaderSearchResult[];
   searchQuery: string;
   total: number;
 }) {
-  const hasCommittedQuery = searchQuery.trim().length > 0;
-  const hasSearchableQuery = searchQuery.trim().length >= 2;
+  const query = searchQuery.trim();
+  if (!query) {
+    return null;
+  }
 
   return (
-    <section className="border-t border-slate-200 p-4">
-      <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Поиск</h2>
-      <form className="mt-3 flex gap-2" onSubmit={onSubmit}>
-        <input
-          className="h-10 min-w-0 flex-1 rounded-md border border-slate-300 px-3 text-sm text-slate-900"
-          defaultValue={searchQuery}
-          key={searchQuery}
-          name="q"
-          placeholder="Текст, источник, изменение"
-          type="search"
-        />
-        <button
-          className="h-10 rounded-md bg-slate-950 px-3 text-sm font-medium text-white hover:bg-slate-800"
-          type="submit"
-        >
-          Найти
+    <section
+      aria-labelledby="search-results-title"
+      className="mb-8 scroll-mt-20 border-b border-neutral-950 pb-5"
+      id="search-results"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
+        <h2 className="law-text wrap-anywhere min-w-0 text-xl font-bold" id="search-results-title">
+          Поиск: «{query}»
+        </h2>
+        <button className={`${LINK_CLASS} text-[15px]`} onClick={onClear} type="button">
+          Сбросить поиск
         </button>
-      </form>
-      {hasCommittedQuery ? (
-        <div className="mt-3">
-          <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
-            <span>
-              {hasSearchableQuery
-                ? formatSearchCount(results.length, total)
-                : "Минимум 2 символа"}
-            </span>
-            <button
-              className="font-medium text-slate-700 underline-offset-4 hover:underline"
-              onClick={onClear}
-              type="button"
-            >
-              Сбросить
-            </button>
-          </div>
-          {hasSearchableQuery && results.length === 0 ? (
-            <p className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-              Ничего не найдено.
-            </p>
-          ) : null}
-          {results.length > 0 ? (
-            <div className="mt-3 max-h-80 min-w-0 space-y-2 overflow-auto pr-1">
-              {results.map((result) => (
-                <a
-                  className="block min-w-0 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm hover:border-blue-200 hover:bg-blue-50"
-                  href={resultHref(result)}
-                  key={result.id}
-                  onClick={onNavigate}
-                >
-                  <span className="wrap-anywhere block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    {searchKindLabel(result.kind)} · {result.label}
+      </div>
+      <p className="mt-1 text-[15px]" role="status">
+        {query.length < 2
+          ? "Введите не меньше двух символов."
+          : results.length === 0
+            ? "Ничего не найдено."
+            : formatSearchCount(results.length, total)}
+      </p>
+      {results.length > 0 ? (
+        <ol className="mt-3 max-h-[26rem] overflow-auto pr-3">
+          {results.map((result) => (
+            <li className="border-t border-neutral-300 py-3" key={result.id}>
+              <a className="group block" href={resultHref(result)}>
+                <span className="law-text wrap-anywhere block text-[#1c3f75] underline underline-offset-4 group-hover:text-black">
+                  {result.fragmentTitle}
+                </span>
+                <span className="wrap-anywhere mt-1 block text-[15px] leading-normal">
+                  {result.excerpt}
+                </span>
+                {result.kind !== "law-text" ? (
+                  <span className="wrap-anywhere mt-1 block text-sm text-neutral-600">
+                    {searchKindLabel(result.kind)}: {result.label}
                   </span>
-                  <span className="wrap-anywhere mt-1 block font-medium text-slate-950">
-                    {result.fragmentTitle}
-                  </span>
-                  <span className="wrap-anywhere mt-1 block text-xs leading-5 text-slate-600">
-                    {result.excerpt}
-                  </span>
-                </a>
-              ))}
-            </div>
-          ) : null}
-        </div>
+                ) : null}
+              </a>
+            </li>
+          ))}
+        </ol>
       ) : null}
     </section>
   );
@@ -808,47 +772,34 @@ function ReaderSearch({
 
 function ChangeFilterPanel({
   filters,
-  hasFilters,
-  onClear,
   onUpdate,
   versions,
 }: {
   filters: ChangeFilters;
-  hasFilters: boolean;
-  onClear: () => void;
   onUpdate: (name: keyof ChangeFilters, value: string) => void;
   versions: ReaderVersion[];
 }) {
+  const editions = versions.map((version) => (
+    <option key={version.id} value={version.id}>
+      {version.label}
+    </option>
+  ));
+
   return (
-    <section className="border-t border-slate-200 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-          История
-        </h2>
-        {hasFilters ? (
-          <button
-            className="text-xs font-medium text-slate-700 underline-offset-4 hover:underline"
-            onClick={onClear}
-            type="button"
-          >
-            Сбросить
-          </button>
-        ) : null}
-      </div>
-      <div className="mt-3 grid grid-cols-1 gap-2 text-sm">
-        <label className="grid grid-cols-1 gap-1">
-          <span className="text-xs font-medium text-slate-600">Статья</span>
+    <details className="mb-8 text-[15px]" open={Object.values(filters).some(Boolean)}>
+      <summary className={`${LINK_CLASS} cursor-pointer`}>История изменений закона</summary>
+      <div className="mt-3 grid gap-x-5 gap-y-3 border-y border-neutral-400 py-4 sm:grid-cols-2">
+        <FilterField label="Статья">
           <input
-            className="h-9 rounded-md border border-slate-300 px-3"
+            className={`${CONTROL_CLASS} px-2.5`}
             onChange={(event) => onUpdate("article", event.target.value.trim())}
             placeholder="18"
             value={filters.article}
           />
-        </label>
-        <label className="grid grid-cols-1 gap-1">
-          <span className="text-xs font-medium text-slate-600">Тип изменения</span>
+        </FilterField>
+        <FilterField label="Тип изменения">
           <select
-            className="h-9 rounded-md border border-slate-300 bg-white px-3"
+            className={`${CONTROL_CLASS} px-2`}
             onChange={(event) => onUpdate("type", event.target.value)}
             value={filters.type}
           >
@@ -857,11 +808,30 @@ function ChangeFilterPanel({
             <option value="changed">Изменено</option>
             <option value="deleted">Удалено</option>
           </select>
-        </label>
-        <label className="grid grid-cols-1 gap-1">
-          <span className="text-xs font-medium text-slate-600">Пояснение</span>
+        </FilterField>
+        <FilterField label="Из редакции">
           <select
-            className="h-9 rounded-md border border-slate-300 bg-white px-3"
+            className={`${CONTROL_CLASS} px-2`}
+            onChange={(event) => onUpdate("fromVersionId", event.target.value)}
+            value={filters.fromVersionId}
+          >
+            <option value="">Любая</option>
+            {editions}
+          </select>
+        </FilterField>
+        <FilterField label="В редакцию">
+          <select
+            className={`${CONTROL_CLASS} px-2`}
+            onChange={(event) => onUpdate("toVersionId", event.target.value)}
+            value={filters.toVersionId}
+          >
+            <option value="">Любая</option>
+            {editions}
+          </select>
+        </FilterField>
+        <FilterField label="Пояснение">
+          <select
+            className={`${CONTROL_CLASS} px-2`}
             onChange={(event) => onUpdate("status", event.target.value)}
             value={filters.status}
           >
@@ -869,11 +839,10 @@ function ChangeFilterPanel({
             <option value="missing">Нет опубликованного</option>
             <option value="published">Опубликовано</option>
           </select>
-        </label>
-        <label className="grid grid-cols-1 gap-1">
-          <span className="text-xs font-medium text-slate-600">Источники</span>
+        </FilterField>
+        <FilterField label="Источники">
           <select
-            className="h-9 rounded-md border border-slate-300 bg-white px-3"
+            className={`${CONTROL_CLASS} px-2`}
             onChange={(event) => onUpdate("source", event.target.value)}
             value={filters.source}
           >
@@ -881,39 +850,18 @@ function ChangeFilterPanel({
             <option value="with">С источниками</option>
             <option value="without">Без источников</option>
           </select>
-        </label>
-        <label className="grid grid-cols-1 gap-1">
-          <span className="text-xs font-medium text-slate-600">Из редакции</span>
-          <select
-            className="h-9 rounded-md border border-slate-300 bg-white px-3"
-            onChange={(event) => onUpdate("fromVersionId", event.target.value)}
-            value={filters.fromVersionId}
-          >
-            <option value="">Любая</option>
-            {versions.map((version) => (
-              <option key={version.id} value={version.id}>
-                {version.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="grid grid-cols-1 gap-1">
-          <span className="text-xs font-medium text-slate-600">В редакцию</span>
-          <select
-            className="h-9 rounded-md border border-slate-300 bg-white px-3"
-            onChange={(event) => onUpdate("toVersionId", event.target.value)}
-            value={filters.toVersionId}
-          >
-            <option value="">Любая</option>
-            {versions.map((version) => (
-              <option key={version.id} value={version.id}>
-                {version.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        </FilterField>
       </div>
-    </section>
+    </details>
+  );
+}
+
+function FilterField({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <label className="grid min-w-0 grid-cols-1 gap-1">
+      <span>{label}</span>
+      {children}
+    </label>
   );
 }
 
@@ -931,69 +879,72 @@ function searchKindLabel(kind: ReaderSearchResult["kind"]) {
 }
 
 function ReaderMetadata({
+  changeSummary,
   currentVersion,
   selectedVersion,
 }: {
+  changeSummary: ReaderView["changeSummary"];
   currentVersion: ReaderVersion | null;
   selectedVersion: ReaderVersion | null;
 }) {
-  const isCurrent = Boolean(selectedVersion?.isCurrent);
+  const isCurrent = !selectedVersion || selectedVersion.isCurrent;
   const notYetInForce = Boolean(selectedVersion?.notYetInForce);
   const effectiveDate = formatDate(selectedVersion?.effectiveDate);
-  const checkedAt = formatDateTime(selectedVersion?.sourceRetrievedAt);
+  const checkedAt = formatDate(selectedVersion?.sourceRetrievedAt);
+  // The counts are taken from the selected edition towards the current one. For an edition not yet
+  // in force the change runs the other way: what the current edition lacks is being introduced,
+  // what only the current edition has is being removed.
+  const { changed, deleted, introduced, unchanged } = changeSummary;
+  const comparison = notYetInForce
+    ? `изменяется ${changed}, вводится ${deleted}, исключается ${introduced}, без изменений ${unchanged}`
+    : `изменено ${changed}, введено ${introduced}, удалено ${deleted}, без изменений ${unchanged}`;
 
   return (
-    <div className="mt-4 border-t border-slate-100 pt-3 text-sm text-slate-600">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-            isCurrent
-              ? "bg-emerald-100 text-emerald-900"
+    // An edition that is not the current one must be impossible to miss, hence the reversed strip.
+    <div
+      className={`border-b border-t-[3px] border-b-neutral-950 text-[15px] leading-normal [border-top-style:double] ${
+        isCurrent ? "border-t-neutral-950" : "border-t-white bg-neutral-950 text-white"
+      }`}
+    >
+      <div className="mx-auto max-w-[1180px] px-5 py-2.5 text-center">
+        <p className="flex flex-wrap justify-center gap-x-7 gap-y-0.5">
+          <strong>
+            {isCurrent
+              ? "Текущая редакция"
               : notYetInForce
-                ? "bg-sky-100 text-sky-900"
-                : "bg-amber-100 text-amber-900"
-          }`}
-        >
-          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-          {isCurrent
-            ? "Текущая редакция"
-            : notYetInForce
-              ? "Не вступила в силу"
-              : "Историческая редакция"}
-        </span>
-        {effectiveDate ? (
-          <span className="wrap-anywhere">
-            {notYetInForce ? "вступает в силу" : "действует с"}{" "}
-            <span className="font-medium text-slate-900">{effectiveDate}</span>
+                ? "Не вступила в силу"
+                : "Историческая редакция"}
+          </strong>
+          <span>
+            {effectiveDate
+              ? `${notYetInForce ? "вступает в силу" : "действует с"} ${effectiveDate}`
+              : "дата вступления не указана"}
           </span>
-        ) : (
-          <span className="wrap-anywhere">дата вступления не указана</span>
-        )}
-        <span className="wrap-anywhere min-w-0">
-          источник:{" "}
-          {selectedVersion?.sourceLink ? (
-            <a
-              className="text-blue-700 underline-offset-4 hover:underline"
-              href={selectedVersion.sourceLink.href}
-              rel="noreferrer"
-              target="_blank"
-            >
-              {selectedVersion.sourceLink.label}
-            </a>
-          ) : (
-            (selectedVersion?.sourceName ?? "не указан")
-          )}
-        </span>
-        {checkedAt ? <span className="wrap-anywhere">проверено {checkedAt}</span> : null}
-      </div>
-      {(!isCurrent && currentVersion) || selectedVersion?.sourceLink ? (
-        <p className="mt-2 text-xs leading-5 text-slate-500">
-          {!isCurrent && currentVersion ? `Текущая редакция: ${currentVersion.label}. ` : null}
-          {selectedVersion?.sourceLink
-            ? "Консолидированный источник; официальные акты указаны в истории изменений."
-            : null}
+          <span className="wrap-anywhere min-w-0">
+            источник:{" "}
+            {selectedVersion?.sourceLink ? (
+              <a
+                className={isCurrent ? LINK_CLASS : "underline underline-offset-4"}
+                href={selectedVersion.sourceLink.href}
+                rel="noreferrer"
+                target="_blank"
+                title="Консолидированный источник; официальные акты указаны в истории изменений"
+              >
+                {selectedVersion.sourceLink.label}
+              </a>
+            ) : (
+              (selectedVersion?.sourceName ?? "не указан")
+            )}
+          </span>
+          {checkedAt ? <span>проверено {checkedAt}</span> : null}
         </p>
-      ) : null}
+        {!isCurrent && currentVersion ? (
+          <p className="wrap-anywhere mt-1">
+            Текущая: {lowerFirst(currentVersion.label)}.{" "}
+            {notYetInForce ? "Этой редакцией фрагментов" : "С тех пор фрагментов"}: {comparison}.
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1004,54 +955,54 @@ function TocTreeNode({
   node,
   onSelect,
   onToggle,
-  selectedStableId,
+  parentTitle,
 }: {
   activeStableId: string | null;
   expandedStableIds: Set<string>;
   node: TocNode;
   onSelect: (item: ReaderTocItem) => void;
   onToggle: (stableId: string) => void;
-  selectedStableId: string | null;
+  /** Title of the node above, already spelled out there; null at the top level. */
+  parentTitle: string | null;
 }) {
   const isExpanded = expandedStableIds.has(node.stableId);
   const hasChildren = node.children.length > 0;
-  const isSelected = selectedStableId === node.stableId;
-  const isActive = activeStableId === node.stableId || Boolean(activeStableId?.startsWith(`${node.stableId}.`));
+  const isActive =
+    activeStableId === node.stableId || Boolean(activeStableId?.startsWith(`${node.stableId}.`));
+  const { name, number } = splitArticleTitle(node.title);
+  const label = parentTitle ? fragmentPlace(node.title, parentTitle) : name;
 
   return (
-    <div>
-      <div className={treeRowClass(node.type, isSelected, isActive)}>
+    <li>
+      <div className={`flex min-w-0 items-start gap-2.5 ${isActive ? "font-bold" : ""}`}>
+        {parentTitle ? null : (
+          <span aria-hidden="true" className="w-8 shrink-0 py-[7px] text-right">
+            {number ? `${number}.` : ""}
+          </span>
+        )}
+        <button
+          aria-current={isActive ? "true" : undefined}
+          className={`wrap-anywhere min-w-0 flex-1 py-[7px] text-left underline-offset-4 hover:underline ${isActive ? "underline" : ""}`}
+          onClick={() => onSelect(node)}
+          title={node.title}
+          type="button"
+        >
+          {label}
+        </button>
         {hasChildren ? (
           <button
             aria-expanded={isExpanded}
-            aria-label={isExpanded ? "Свернуть раздел" : "Раскрыть раздел"}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-transparent text-base font-semibold text-slate-500 hover:border-slate-200 hover:bg-white hover:text-slate-950"
+            aria-label={`${isExpanded ? "Свернуть" : "Раскрыть"}: ${parentTitle ? label : node.title}`}
+            className="h-9 w-7 shrink-0 text-lg font-normal text-neutral-600 hover:text-black"
             onClick={() => onToggle(node.stableId)}
             type="button"
           >
             {isExpanded ? "−" : "+"}
           </button>
-        ) : (
-          <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center text-slate-300">
-            •
-          </span>
-        )}
-        <button
-          className="min-h-9 min-w-0 flex-1 rounded-md px-2 text-left hover:bg-white/80"
-          onClick={() => onSelect(node)}
-          title={node.title}
-          type="button"
-        >
-          <span className="block truncate text-sm leading-5">
-            <span className="mr-2 text-[11px] font-semibold uppercase text-slate-500">
-              {TYPE_LABELS[node.type] ?? node.type}
-            </span>
-            {node.title}
-          </span>
-        </button>
+        ) : null}
       </div>
       {hasChildren && isExpanded ? (
-        <div className="ml-4 border-l border-slate-100 pl-2">
+        <ul className={parentTitle ? "pl-5" : "pl-[42px]"}>
           {node.children.map((child) => (
             <TocTreeNode
               activeStableId={activeStableId}
@@ -1060,83 +1011,134 @@ function TocTreeNode({
               node={child}
               onSelect={onSelect}
               onToggle={onToggle}
-              selectedStableId={selectedStableId}
+              parentTitle={node.title}
             />
           ))}
-        </div>
+        </ul>
       ) : null}
-    </div>
+    </li>
   );
 }
 
-function FragmentArticle({
-  changeHref,
-  fragment,
-  notYetInForce,
-  permalink,
-  selectedChangeId,
-}: {
+type FragmentProps = {
   changeHref: (
     fragment: ReaderFragment,
     entry: ReaderFragment["changeHistory"][number],
   ) => string;
-  fragment: ReaderFragment;
   /** The selected edition takes effect later than now. */
   notYetInForce: boolean;
-  /** Base-path-prefixed link that opens this fragment on its feed page, in this edition. */
-  permalink: string;
+  /** The reader asked for changes, so they are shown unfolded. */
+  openHistory: boolean;
+  /** Base-path-prefixed link that opens this node on its feed page, in this edition. */
+  permalink: (node: { id: string; stableId: string }) => string;
   selectedChangeId: string;
-}) {
-  const hasAside = hasSupplementalContent(fragment);
+};
+
+function ArticleSection({ group, ...props }: FragmentProps & { group: FragmentGroup }) {
+  const { article, lines } = group;
+  // The anchor of an article is its heading, unless the article is a fragment of its own.
+  const headingId = lines.some((line) => line.fragment.id === article?.id) ? undefined : article?.id;
 
   return (
-    <article
-      className={fragmentArticleClass(fragment.changeStatus, hasAside)}
+    <article>
+      {article ? (
+        <div className="group mb-5 scroll-mt-20" id={headingId}>
+          <h2 className="law-text wrap-anywhere inline text-[22px] font-bold leading-snug lg:text-2xl">
+            {article.title}
+          </h2>{" "}
+          <AnchorCopyButton
+            anchor={article.id}
+            label={`Скопировать ссылку: ${article.title}`}
+            permalink={props.permalink(article)}
+          />
+        </div>
+      ) : null}
+      <div className="space-y-3">
+        {lines.map((line) =>
+          line.fragment.type === "law" ? (
+            <LawPreamble fragment={line.fragment} key={line.fragment.id} />
+          ) : (
+            <FragmentText key={line.fragment.id} line={line} {...props} />
+          ),
+        )}
+      </div>
+    </article>
+  );
+}
+
+// The title block already prints these lines of the preamble.
+const TITLE_LINES = new Set([
+  "6 апреля 2011 г. N 63-ФЗ",
+  "РОССИЙСКАЯ ФЕДЕРАЦИЯ",
+  "ФЕДЕРАЛЬНЫЙ ЗАКОН",
+  "ОБ ЭЛЕКТРОННОЙ ПОДПИСИ",
+]);
+
+function LawPreamble({ fragment }: { fragment: ReaderFragment }) {
+  const text = fragment.text
+    .split("\n")
+    .filter((line) => !TITLE_LINES.has(line.trim()))
+    .join("\n");
+
+  return (
+    <p
+      className="law-text wrap-anywhere scroll-mt-20 whitespace-pre-line text-right leading-normal"
       data-stable-id={fragment.stableId}
       id={fragment.id}
     >
-      <section className={lawTextSectionClass(hasAside)}>
-        <div className="group flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-2">
-          <h2 className={fragmentTitleClass(fragment.type)}>{fragment.title}</h2>
-          <ChangeBadge notYetInForce={notYetInForce} status={fragment.changeStatus} />
-          <AnchorCopyButton
-            anchor={fragment.id}
-            permalink={permalink}
-            stableId={fragment.stableId}
-          />
-        </div>
-        <p className="law-text wrap-anywhere mt-4 max-w-[70ch] whitespace-pre-wrap text-[17px] leading-[1.75] text-slate-900">
-          {fragment.text}
-        </p>
-        <LawReferences references={fragment.references} />
-      </section>
+      {text}
+    </p>
+  );
+}
 
-      {hasAside ? (
-      <section className="min-w-0 bg-slate-50 p-5">
+function FragmentText({
+  changeHref,
+  line: { fragment, level, place },
+  notYetInForce,
+  openHistory,
+  permalink,
+  selectedChangeId,
+}: FragmentProps & { line: FragmentLine }) {
+  const { body, gap, number } = splitFragmentNumber(fragment.text);
+  const difference = formatDifference(fragment.changeStatus, notYetInForce);
+
+  return (
+    <div
+      className={`group scroll-mt-20 ${level === 0 ? "" : number ? "pl-4 lg:pl-6" : "pl-8 lg:pl-10"}`}
+      data-stable-id={fragment.stableId}
+      id={fragment.id}
+    >
+      {place ? <p className="mb-1 text-sm text-neutral-600">{place}</p> : null}
+      <p
+        className={`law-text wrap-anywhere whitespace-pre-wrap text-[17px] leading-[1.65] lg:text-lg lg:leading-[1.65] ${number ? "law-line" : ""}`}
+      >
+        {number ? (
+          <>
+            <span className="law-line-number">
+              {number}
+              {gap}
+            </span>
+          </>
+        ) : null}
+        {body}{" "}
+        <AnchorCopyButton
+          anchor={fragment.id}
+          label={`Скопировать ссылку: ${fragment.title}`}
+          permalink={permalink(fragment)}
+        />
+      </p>
+      <div className={`text-[15px] leading-normal ${number ? "pl-8 lg:pl-10" : ""}`}>
+        {difference ? <p className="mt-1.5 font-bold">{difference}</p> : null}
+        <LawReferences references={fragment.references} />
         <ChangeHistory
           changeHref={(entry) => changeHref(fragment, entry)}
           entries={fragment.changeHistory}
+          isOpen={openHistory}
           selectedChangeId={selectedChangeId}
         />
-        {fragment.commentarySource === "current" ? (
-          <p className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-900">
-            Текст этого фрагмента совпадает с текущей редакцией, поэтому показаны действующие
-            комментарии.
-          </p>
-        ) : fragment.changeStatus === "changed" || fragment.changeStatus === "deleted" ? (
-          <p className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-            Фрагмент отличается от текущей редакции. Комментарии текущего текста здесь не
-            подставляются автоматически.
-          </p>
-        ) : null}
-        <div className="grid gap-4">
-          {fragment.blocks.map((block) => (
-            <CommentBlock block={block} key={block.title} />
-          ))}
-        </div>
-      </section>
-      ) : null}
-    </article>
+        <Commentary fragment={fragment} />
+      </div>
+    </div>
   );
 }
 
@@ -1146,40 +1148,20 @@ function LawReferences({ references }: { references: LawReference[] }) {
   }
 
   return (
-    <section className="mt-4 max-w-[70ch] border-t border-slate-100 pt-3">
-      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-        Отсылки в официальном тексте
-      </h3>
-      <ul className="mt-2 flex flex-wrap gap-2">
-        {references.map((reference) => (
-          <li
-            className="wrap-anywhere min-w-0 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs leading-5 text-slate-700"
-            key={reference.id}
-            title={`Федеральный закон от ${reference.dateLabel} N ${reference.number}`}
-          >
-            {formatLawReferenceLabel(reference)}
-          </li>
-        ))}
-      </ul>
-    </section>
+    <p className="wrap-anywhere mt-1.5 text-neutral-700">
+      Отсылки: {references.map((reference) => formatLawReferenceLabel(reference)).join("; ")}
+    </p>
   );
-}
-
-function fragmentTitleClass(type: string) {
-  const base = "law-text wrap-anywhere min-w-0 leading-snug text-slate-950";
-  return type === "article" || type === "law"
-    ? `${base} text-2xl font-bold`
-    : `${base} text-lg font-semibold`;
 }
 
 function AnchorCopyButton({
   anchor,
+  label,
   permalink,
-  stableId,
 }: {
   anchor: string;
+  label: string;
   permalink: string;
-  stableId: string;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -1201,14 +1183,17 @@ function AnchorCopyButton({
     setCopied(true);
   }
 
+  // `select-none` keeps the sign out of the law text that the reader copies. The sign
+  // takes no room in the line, or it would drop to a line of its own under a full one.
   return (
     <button
-      className="shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 lg:opacity-0 lg:focus-visible:opacity-100 lg:group-hover:opacity-100"
+      aria-label={copied ? "Ссылка скопирована" : label}
+      className={`min-w-6 select-none whitespace-nowrap px-1 text-base font-normal leading-6 text-neutral-600 hover:text-black focus-visible:opacity-100 group-hover:opacity-100 lg:opacity-0 ${copied ? "" : "absolute"}`}
       onClick={copyLink}
-      title={`Скопировать ссылку на ${stableId}`}
+      title={label}
       type="button"
     >
-      {copied ? "Скопировано" : "§ ссылка"}
+      {copied ? "Скопировано" : "§"}
     </button>
   );
 }
@@ -1216,10 +1201,12 @@ function AnchorCopyButton({
 function ChangeHistory({
   changeHref,
   entries,
+  isOpen,
   selectedChangeId,
 }: {
   changeHref: (entry: ReaderFragment["changeHistory"][number]) => string;
   entries: ReaderFragment["changeHistory"];
+  isOpen: boolean;
   selectedChangeId: string;
 }) {
   if (entries.length === 0) {
@@ -1227,77 +1214,75 @@ function ChangeHistory({
   }
 
   return (
-    <div className="mb-4 rounded-md border border-slate-200 bg-white p-4">
-      <h3 className="text-sm font-semibold text-slate-900">История изменений фрагмента</h3>
-      <div className="mt-3 min-w-0 space-y-3">
+    <details
+      className="mt-1.5"
+      open={isOpen || entries.some((entry) => entry.changeId === selectedChangeId)}
+    >
+      <summary className="wrap-anywhere cursor-pointer text-neutral-700 hover:text-black">
+        {historySummary(entries)}
+      </summary>
+      <div className="mt-2 border-b border-neutral-400">
         {entries.map((entry) => (
           <div
-            className={`scroll-mt-24 rounded-md border p-3 ${historyEntryClass(entry.status, selectedChangeId === entry.changeId)}`}
+            className={`scroll-mt-20 border-t border-neutral-400 py-3 ${selectedChangeId === entry.changeId ? "bg-neutral-100 outline-2 outline-offset-4 outline-neutral-950" : ""}`}
             id={`change-${entry.changeId}`}
             key={entry.changeId}
           >
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className={`rounded-full border bg-white px-2 py-1 text-xs font-medium ${historyBadgeClass(entry.status)}`}>
-                {formatHistoryStatus(entry.status)}
-              </span>
-              {!entry.hasPublishedExplanation ? (
-                <span className="rounded-full border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-600">
-                  нет опубликованного пояснения
-                </span>
-              ) : null}
-              <p className="wrap-anywhere min-w-0 text-sm font-medium text-slate-950">
-                {entry.previousVersionLabel
-                  ? `${entry.previousVersionLabel} → ${entry.versionLabel}`
-                  : entry.versionLabel}
-              </p>
-              <a
-                className="ml-auto text-xs font-medium text-blue-700 underline-offset-4 hover:underline"
-                href={changeHref(entry)}
-              >
+            <p className="wrap-anywhere">
+              <strong>{HISTORY_STATUS_LABELS[entry.status]}:</strong> {lowerFirst(entry.versionLabel)}{" "}
+              <a className={LINK_CLASS} href={changeHref(entry)}>
                 Ссылка
               </a>
-            </div>
-            {entry.beforeSnippet || entry.afterSnippet ? (
-              <div className="mt-3 grid min-w-0 gap-2 text-xs leading-5 text-slate-700">
-                {entry.beforeSnippet ? (
-                <p className="wrap-anywhere">
-                  <span className="font-semibold text-slate-900">Было: </span>
-                  <DiffSegments fallback={entry.beforeSnippet} segments={entry.beforeSegments} tone="before" />
-                </p>
-                ) : null}
-                {entry.afterSnippet ? (
-                <p className="wrap-anywhere">
-                  <span className="font-semibold text-slate-900">Стало: </span>
-                  <DiffSegments fallback={entry.afterSnippet} segments={entry.afterSegments} tone="after" />
-                </p>
-                ) : null}
-              </div>
+            </p>
+            {entry.previousVersionLabel ? (
+              <p className="wrap-anywhere text-neutral-700">
+                Предыдущая: {lowerFirst(entry.previousVersionLabel)}
+              </p>
             ) : null}
-            <div className="mt-3 grid min-w-0 gap-2 text-xs leading-5 text-slate-600">
-              <p className="wrap-anywhere">
-                <span className="font-semibold text-slate-900">Причина: </span>
-                {entry.reason || defaultReason(entry.status)}
+            {entry.beforeSnippet ? (
+              <p className="wrap-anywhere mt-1.5">
+                Было:{" "}
+                <DiffSegments fallback={entry.beforeSnippet} segments={entry.beforeSegments} tone="before" />
               </p>
-              <p className="wrap-anywhere">
-                <span className="font-semibold text-slate-900">Цель: </span>
-                {entry.purpose || defaultPurpose(entry.status)}
+            ) : null}
+            {entry.afterSnippet ? (
+              <p className="wrap-anywhere mt-1.5">
+                Стало:{" "}
+                <DiffSegments fallback={entry.afterSnippet} segments={entry.afterSegments} tone="after" />
               </p>
-              <p className="wrap-anywhere">
-                <span className="font-semibold text-slate-900">Практический смысл: </span>
-                {entry.practicalMeaning || defaultPracticalMeaning(entry.status)}
-              </p>
-              {entry.sourceLinks.length > 0 ? (
-                <div>
-                  <span className="font-semibold text-slate-900">Источники: </span>
-                  <SourceLinks links={entry.sourceLinks} />
-                </div>
-              ) : null}
-            </div>
+            ) : null}
+            <ChangeExplanation entry={entry} />
             <ChangeFeedbackForm entry={entry} />
           </div>
         ))}
       </div>
-    </div>
+    </details>
+  );
+}
+
+function ChangeExplanation({ entry }: { entry: ReaderFragment["changeHistory"][number] }) {
+  const filled = [
+    ["Причина", entry.reason],
+    ["Цель", entry.purpose],
+    ["Практический смысл", entry.practicalMeaning],
+  ].filter(([, text]) => text);
+
+  return (
+    <>
+      {filled.map(([label, text]) => (
+        <p className="wrap-anywhere mt-1.5 whitespace-pre-line" key={label}>
+          <strong>{label}:</strong> {text}
+        </p>
+      ))}
+      {filled.length === 0 ? (
+        <p className="mt-1.5 text-neutral-700">Пояснение к изменению пока не опубликовано.</p>
+      ) : null}
+      {entry.sourceLinks.length > 0 ? (
+        <p className="mt-1.5">
+          Источники: <SourceLinks links={entry.sourceLinks} />
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -1314,17 +1299,18 @@ function DiffSegments({
     return <>{fallback}</>;
   }
 
-  const changedClass =
-    tone === "before"
-      ? "rounded-sm bg-rose-100 px-0.5 font-medium text-slate-950"
-      : "rounded-sm bg-emerald-100 px-0.5 font-medium text-slate-950";
-
   return (
     <>
       {segments.map((segment, index) => (
         <Fragment key={`${segment.text}-${index}`}>
           {index > 0 ? " " : ""}
-          <span className={segment.changed ? changedClass : undefined}>{segment.text}</span>
+          {!segment.changed ? (
+            segment.text
+          ) : tone === "before" ? (
+            <del className="text-neutral-600 decoration-1">{segment.text}</del>
+          ) : (
+            <ins className="font-bold underline underline-offset-[3px]">{segment.text}</ins>
+          )}
         </Fragment>
       ))}
     </>
@@ -1357,22 +1343,22 @@ function ChangeFeedbackForm({
   return (
     <form
       action={dispatch}
-      className="mt-3 flex min-w-0 flex-wrap items-center gap-2 border-t border-white/70 pt-3 text-xs"
+      className="mt-2.5 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1"
     >
       <input name="stableId" type="hidden" value={entry.stableId} />
       <input name="fromVersionId" type="hidden" value={entry.fromVersionId} />
       <input name="toVersionId" type="hidden" value={entry.toVersionId} />
-      <span className="font-medium text-slate-600">Оценить:</span>
-      <button className="rounded-md border border-slate-200 bg-white px-2 py-1 font-medium text-slate-700 hover:bg-slate-50" name="kind" type="submit" value="useful">
+      <span>Оценить:</span>
+      <button className={LINK_CLASS} name="kind" type="submit" value="useful">
         Полезно
       </button>
-      <button className="rounded-md border border-slate-200 bg-white px-2 py-1 font-medium text-slate-700 hover:bg-slate-50" name="kind" type="submit" value="unclear">
+      <button className={LINK_CLASS} name="kind" type="submit" value="unclear">
         Непонятно
       </button>
-      <button className="rounded-md border border-slate-200 bg-white px-2 py-1 font-medium text-slate-700 hover:bg-slate-50" name="kind" type="submit" value="error">
+      <button className={LINK_CLASS} name="kind" type="submit" value="error">
         Ошибка
       </button>
-      <span className="font-medium text-slate-700" role="status">
+      <span className="font-bold" role="status">
         {isSending ? "Отправляем…" : result ? FEEDBACK_RESULT_LABELS[result] : ""}
       </span>
     </form>
@@ -1388,7 +1374,7 @@ function SourceLinks({ links }: { links: ReaderFragment["changeHistory"][number]
     <span className="inline-flex min-w-0 flex-wrap gap-x-2 gap-y-1">
       {links.map((link) => (
         <a
-          className="wrap-anywhere min-w-0 text-blue-700 underline-offset-4 hover:underline"
+          className={`${LINK_CLASS} wrap-anywhere min-w-0`}
           href={link.href}
           key={link.href}
           rel="noreferrer"
@@ -1401,106 +1387,39 @@ function SourceLinks({ links }: { links: ReaderFragment["changeHistory"][number]
   );
 }
 
-function ChangeBadge({
-  notYetInForce,
-  status,
-}: {
-  notYetInForce: boolean;
-  status: ReaderFragment["changeStatus"];
-}) {
-  if (status === "current") {
+function formatDifference(status: ReaderFragment["changeStatus"], notYetInForce: boolean) {
+  // "deleted" means the current edition lacks the fragment: removed later for a past edition,
+  // being introduced for an edition not yet in force.
+  if (status === "changed") {
+    return notYetInForce ? "Изменяется этой редакцией" : "В текущей редакции изменено";
+  }
+  if (status === "deleted") {
+    return notYetInForce ? "Вводится этой редакцией" : "В текущей редакции удалено";
+  }
+  return null;
+}
+
+function Commentary({ fragment }: { fragment: ReaderFragment }) {
+  if (fragment.blocks.length === 0) {
     return null;
   }
 
-  // "deleted" means the current edition lacks the fragment: removed later for a past edition,
-  // being introduced for an edition not yet in force.
-  const labels: Record<ReaderFragment["changeStatus"], string> = notYetInForce
-    ? { changed: "изменяется", current: "", deleted: "вводится", unchanged: "без изменений" }
-    : { changed: "изменено", current: "", deleted: "удалено в текущей", unchanged: "без изменений" };
-  const classes: Record<ReaderFragment["changeStatus"], string> = {
-    changed: "border-amber-300 bg-amber-50 text-amber-900",
-    current: "",
-    deleted: "border-rose-300 bg-rose-50 text-rose-900",
-    unchanged: "border-emerald-300 bg-emerald-50 text-emerald-900",
-  };
-
   return (
-    <span className={`rounded-full border px-2 py-1 text-xs font-medium ${classes[status]}`}>
-      {labels[status]}
-    </span>
-  );
-}
-
-type HistoryStatus = ReaderFragment["changeHistory"][number]["status"];
-
-// Shown when a transition has no published explanation. They live here, not in the reader data, so
-// they are neither shipped once per entry nor matched by search.
-function defaultReason(changeType: HistoryStatus) {
-  const labels: Record<HistoryStatus, string> = {
-    changed: "Пояснение причины изменения: пока не заполнено.",
-    deleted: "Пояснение причины исключения: пока не заполнено.",
-    introduced: "Пояснение причины введения: пока не заполнено.",
-  };
-  return labels[changeType];
-}
-
-function defaultPurpose(changeType: HistoryStatus) {
-  const labels: Record<HistoryStatus, string> = {
-    changed: "Цель изменения: пока не заполнено.",
-    deleted: "Цель исключения: пока не заполнено.",
-    introduced: "Цель введения: пока не заполнено.",
-  };
-  return labels[changeType];
-}
-
-function defaultPracticalMeaning(changeType: HistoryStatus) {
-  const labels: Record<HistoryStatus, string> = {
-    changed: "Практический смысл: пока не заполнено.",
-    deleted: "Практический смысл исключения: пока не заполнено.",
-    introduced: "Практический смысл введения: пока не заполнено.",
-  };
-  return labels[changeType];
-}
-
-function formatHistoryStatus(status: ReaderFragment["changeHistory"][number]["status"]) {
-  const labels: Record<ReaderFragment["changeHistory"][number]["status"], string> = {
-    changed: "изменено",
-    deleted: "удалено",
-    introduced: "введено",
-  };
-  return labels[status];
-}
-
-function historyEntryClass(
-  status: ReaderFragment["changeHistory"][number]["status"],
-  isSelected: boolean,
-) {
-  const classes: Record<ReaderFragment["changeHistory"][number]["status"], string> = {
-    changed: "border-amber-200 bg-amber-50",
-    deleted: "border-rose-200 bg-rose-50",
-    introduced: "border-emerald-200 bg-emerald-50",
-  };
-  return `${classes[status]} ${isSelected ? "ring-2 ring-blue-400" : ""}`;
-}
-
-function historyBadgeClass(status: ReaderFragment["changeHistory"][number]["status"]) {
-  const classes: Record<ReaderFragment["changeHistory"][number]["status"], string> = {
-    changed: "border-amber-300 text-amber-900",
-    deleted: "border-rose-300 text-rose-900",
-    introduced: "border-emerald-300 text-emerald-900",
-  };
-  return classes[status];
-}
-
-function CommentBlock({ block }: { block: ReaderFragment["blocks"][number] }) {
-  return (
-    <div className="rounded-md border border-slate-200 bg-white p-4">
-      <h3 className="text-sm font-semibold text-slate-900">{block.title}</h3>
-      <p className="wrap-anywhere mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{block.text}</p>
-      {block.sourceLinks.length > 0 ? (
-        <p className="mt-3 text-xs leading-5 text-slate-600">
-          <span className="font-semibold text-slate-900">Источники: </span>
-          <SourceLinks links={block.sourceLinks} />
+    <div className="mt-3 border-y border-neutral-950">
+      {fragment.blocks.map((block) => (
+        <details className="border-t border-neutral-300 py-2.5 first:border-t-0" key={block.title} open>
+          <summary className="cursor-pointer font-bold">{block.title}</summary>
+          <p className="wrap-anywhere mt-1.5 whitespace-pre-wrap leading-[1.6]">{block.text}</p>
+          {block.sourceLinks.length > 0 ? (
+            <p className="mt-1.5">
+              Источники: <SourceLinks links={block.sourceLinks} />
+            </p>
+          ) : null}
+        </details>
+      ))}
+      {fragment.commentarySource === "current" ? (
+        <p className="border-t border-neutral-300 py-2.5 text-neutral-700">
+          Текст фрагмента совпадает с текущей редакцией, поэтому показаны действующие комментарии.
         </p>
       ) : null}
     </div>
@@ -1514,21 +1433,6 @@ function formatDate(value: string | null | undefined) {
 
   return new Intl.DateTimeFormat("ru-RU", {
     day: "2-digit",
-    month: "2-digit",
-    timeZone: "UTC",
-    year: "numeric",
-  }).format(new Date(value));
-}
-
-function formatDateTime(value: string | null | undefined) {
-  if (!value) {
-    return null;
-  }
-
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
     month: "2-digit",
     timeZone: "UTC",
     year: "numeric",
@@ -1553,7 +1457,6 @@ function buildTree(items: ReaderTocItem[]) {
 
   return roots;
 }
-
 
 function getDefaultExpandedStableIds(tree: TocNode[], selectedStableId: string | null) {
   const expanded = new Set<string>();
@@ -1584,60 +1487,8 @@ function getAncestorStableIds(items: ReaderTocItem[], stableId: string | null) {
   return ancestors;
 }
 
-
 function modeButtonClass(isActive: boolean) {
-  const base = "h-9 rounded px-3 text-sm font-medium transition";
   return isActive
-    ? `${base} bg-white text-slate-950 shadow-sm`
-    : `${base} text-slate-600 hover:text-slate-950`;
-}
-
-function treeRowClass(type: string, isSelected: boolean, isActive: boolean) {
-  const base = "my-1 flex min-w-0 items-center gap-1 rounded-md py-1 pr-1 text-sm text-slate-700";
-  const depth =
-    type === "part" ? "text-xs" : type === "point" || type === "paragraph" ? "text-xs text-slate-600" : "";
-  if (isSelected) {
-    return `${base} ${depth} bg-slate-950 text-white [&_span]:text-white`;
-  }
-  if (isActive) {
-    return `${base} ${depth} bg-blue-50 text-blue-900`;
-  }
-  return `${base} ${depth} hover:bg-slate-50`;
-}
-
-function hasCommentaryNotice(fragment: ReaderFragment) {
-  return (
-    fragment.commentarySource === "current" ||
-    fragment.changeStatus === "changed" ||
-    fragment.changeStatus === "deleted"
-  );
-}
-
-function hasSupplementalContent(fragment: ReaderFragment) {
-  return fragment.changeHistory.length > 0 || hasCommentaryNotice(fragment) || fragment.blocks.length > 0;
-}
-
-
-
-
-
-
-
-function fragmentArticleClass(status: ReaderFragment["changeStatus"], hasAside: boolean) {
-  const base = `scroll-mt-20 grid min-w-0 gap-0 overflow-hidden rounded-md border bg-white ${hasAside ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : ""}`;
-  if (status === "changed") {
-    return `${base} border-amber-300`;
-  }
-  if (status === "deleted") {
-    return `${base} border-rose-300`;
-  }
-  if (status === "unchanged") {
-    return `${base} border-emerald-200`;
-  }
-  return `${base} border-slate-200`;
-}
-
-function lawTextSectionClass(hasAside: boolean) {
-  const base = "min-w-0 p-5";
-  return hasAside ? `${base} border-b border-slate-200 lg:border-b-0 lg:border-r` : base;
+    ? "min-h-8 border-b-2 border-neutral-950 font-bold"
+    : "min-h-8 border-b-2 border-transparent text-[#1c3f75] hover:border-neutral-400 hover:text-black";
 }

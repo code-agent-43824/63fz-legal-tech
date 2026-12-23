@@ -1,6 +1,7 @@
 import { getReaderData } from "@/lib/law-data";
 import { buildReaderView, parseReaderQuery } from "@/lib/reader-view";
 import { LawReader } from "@/app/law-reader";
+import { readerFontClass } from "@/app/reader-fonts";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export default async function Home({ searchParams }: HomeProps) {
   const view = buildReaderView(readerData, parseReaderQuery(params));
 
   return (
-    <main className="min-h-screen bg-stone-50 text-slate-950">
+    <main className={`reader min-h-screen bg-white text-neutral-950 ${readerFontClass}`}>
       <LawReader view={view} />
     </main>
   );

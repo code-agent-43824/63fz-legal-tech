@@ -421,7 +421,7 @@ async function getReaderDataFromDatabase(
     selectedVersionLabel: selectedVersion
       ? formatVersionLabel(selectedVersion.title, selectedVersion.effectiveDate, now)
       : null,
-    toc: buildToc(fragments, displayFragments),
+    toc: buildToc(fragments),
     fragments: displayFragments.map((fragment) =>
       mapReaderFragment({
         currentFragment: currentFragmentsByStableId.get(fragment.stableId) ?? null,
@@ -853,48 +853,21 @@ function summarizeHistoryText(
 
 function buildToc(
   fragments: Array<{ anchor: string; id: string; parentId: string | null; stableId: string; title: string | null; type: string }>,
-  displayFragments: Array<{ anchor: string; parentId: string | null; stableId: string; title: string | null; type: string }>,
 ): ReaderTocItem[] {
   const stableIdsById = new Map(fragments.map((fragment) => [fragment.id, fragment.stableId]));
-  const firstDisplayedByArticle = new Map<string, string>();
-  for (const fragment of displayFragments) {
-    const articleKey = getArticleKey(fragment.stableId);
-    if (articleKey && !firstDisplayedByArticle.has(articleKey)) {
-      firstDisplayedByArticle.set(articleKey, fragment.anchor);
-    }
-  }
 
   return fragments
     .filter((fragment) =>
       ["law", "article", "part", "point", "paragraph"].includes(fragment.type),
     )
-    .map((fragment) => {
-      const articleKey = getArticleKey(fragment.stableId);
-      const id =
-        fragment.type === "article" && articleKey
-          ? (firstDisplayedByArticle.get(articleKey) ?? fragment.anchor)
-          : fragment.anchor;
-      return {
-        id,
-        stableId: fragment.stableId,
-        parentStableId: fragment.parentId ? (stableIdsById.get(fragment.parentId) ?? null) : null,
-        title: formatTocTitle(fragment.title, fragment.stableId, fragment.type),
-        type: fragment.type,
-      };
-    });
-}
-
-function getArticleKey(stableId: string) {
-  return stableId.match(/^(63fz\.article_\d+(?:_\d+)?)(?:\.|$)/)?.[1] ?? null;
-}
-
-function formatTocTitle(title: string | null, stableId: string, type: string) {
-  const value = formatFragmentTitle(title, stableId);
-  if (type === "part") {
-    return value.replace(/^Статья\s+([\d.]+)\.\s+.+?,\s+часть\s+/i, "Ст. $1, ч. ");
-  }
-
-  return value;
+    .map((fragment) => ({
+      // The reader prints every article heading, so an article is reached by its own anchor.
+      id: fragment.anchor,
+      stableId: fragment.stableId,
+      parentStableId: fragment.parentId ? (stableIdsById.get(fragment.parentId) ?? null) : null,
+      title: formatFragmentTitle(fragment.title, fragment.stableId),
+      type: fragment.type,
+    }));
 }
 
 function formatFragmentTitle(title: string | null, stableId: string) {
