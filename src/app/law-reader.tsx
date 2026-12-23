@@ -1222,7 +1222,7 @@ function ChangeHistory({
         {historySummary(entries)}
         {/* Folded, an explanation would go unnoticed (found 2026-12-23). */}
         {entries.some((entry) => entry.hasPublishedExplanation) ? (
-          <strong className="text-neutral-950"> есть пояснение</strong>
+          <strong className="whitespace-nowrap text-neutral-950"> есть пояснение</strong>
         ) : null}
       </summary>
       <div className="mt-2 border-b border-neutral-400">
@@ -1313,7 +1313,7 @@ function DiffSegments({
           ) : tone === "before" ? (
             <del className="text-neutral-600 decoration-1">{segment.text}</del>
           ) : (
-            <ins className="font-bold underline underline-offset-[3px]">{segment.text}</ins>
+            <ins className="underline underline-offset-[3px]">{segment.text}</ins>
           )}
         </Fragment>
       ))}
