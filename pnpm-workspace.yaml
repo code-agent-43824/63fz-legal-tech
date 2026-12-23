@@ -12,6 +12,9 @@ overrides:
   # effect <3.22.1 has a ReDoS advisory reached through @prisma/client > prisma > @prisma/config,
   # which pins effect 3.21.0 exactly.
   effect: 3.22.6
+  # semver 6.x <6.3.2 has a ReDoS advisory reached through next > styled-jsx > @babel/core. Scoped to
+  # 6.x: sharp needs semver 7.
+  semver@6: 6.3.2
 
 allowBuilds:
   '@prisma/client': true
