@@ -8,6 +8,7 @@ import {
   isFeedbackKind,
   validateChangeFeedbackTransition,
 } from "@/lib/change-feedback";
+import { EditorialInputError } from "@/lib/editorial-input-error";
 import { lawVersionOrderByAscending } from "@/lib/law-version-order";
 import { PUBLIC_LAW_SLUG, PUBLIC_VERSION_STATUSES } from "@/lib/law-scope";
 import { prisma } from "@/lib/prisma";
@@ -20,56 +21,50 @@ const feedbackRateLimiter = createBoundedFeedbackRateLimiter({
   windowMs: FEEDBACK_WINDOW_MS,
 });
 
-export async function submitChangeFeedback(formData: FormData) {
+export type ChangeFeedbackResult = "saved" | "limited" | "failed";
+
+export async function submitChangeFeedback(formData: FormData): Promise<ChangeFeedbackResult> {
   if (!process.env.DATABASE_URL) {
-    return;
-  }
-
-  const stableId = readStableId(formData, "stableId");
-  const fromVersionId = readRecordId(formData, "fromVersionId");
-  const toVersionId = readRecordId(formData, "toVersionId");
-  const kind = String(formData.get("kind") ?? "");
-  if (!isFeedbackKind(kind)) {
-    throw new Error("Feedback could not be saved.");
-  }
-
-  const clientHash = await getClientHash();
-  if (!feedbackRateLimiter.enforce(clientHash)) {
-    throw new Error("Please try again later.");
-  }
-
-  const isValidTransition = await validateFeedbackTransition({
-    fromVersionId,
-    kind,
-    stableId,
-    toVersionId,
-  });
-  if (!isValidTransition) {
-    throw new Error("Feedback could not be saved.");
+    return "failed";
   }
 
   try {
+    const stableId = readStableId(formData, "stableId");
+    const fromVersionId = readRecordId(formData, "fromVersionId");
+    const toVersionId = readRecordId(formData, "toVersionId");
+    const kind = String(formData.get("kind") ?? "");
+    if (!isFeedbackKind(kind)) {
+      return "failed";
+    }
+
+    const clientHash = await getClientHash();
+    if (!feedbackRateLimiter.enforce(clientHash)) {
+      return "limited";
+    }
+
+    const isValidTransition = await validateFeedbackTransition({
+      fromVersionId,
+      kind,
+      stableId,
+      toVersionId,
+    });
+    if (!isValidTransition) {
+      return "failed";
+    }
+
+    const feedback = { stableId, fromVersionId, toVersionId, kind, clientHash };
     await prisma.changeFeedback.upsert({
-      where: {
-        stableId_fromVersionId_toVersionId_kind_clientHash: {
-          stableId,
-          fromVersionId,
-          toVersionId,
-          kind,
-          clientHash,
-        },
-      },
-      create: {
-        stableId,
-        fromVersionId,
-        toVersionId,
-        kind,
-        clientHash,
-      },
+      where: { stableId_fromVersionId_toVersionId_kind_clientHash: feedback },
+      create: feedback,
       update: {},
     });
-  } catch {
-    throw new Error("Feedback could not be saved.");
+    return "saved";
+  } catch (error) {
+    // Malformed ids are refused by the validators; anything else is worth a look in the log.
+    if (!(error instanceof EditorialInputError)) {
+      console.error("Change feedback could not be saved", error);
+    }
+    return "failed";
   }
 }
 

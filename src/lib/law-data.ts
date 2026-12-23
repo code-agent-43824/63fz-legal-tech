@@ -51,6 +51,8 @@ export type ReaderChangeHistoryEntry = {
 export type ReaderCommentBlock = {
   title: string;
   text: string;
+  /** What the authors of this block cited, without repeats. */
+  sourceLinks: SafeSourceLink[];
 };
 
 export type ReaderFragment = {
@@ -108,11 +110,11 @@ export type ReaderData = {
 
 type ReaderDbFragment = {
   anchor: string;
-  expertComments: Array<{ expertName: string; expertTitle: string | null; text: string; kind: string; origin: string }>;
+  expertComments: Array<{ expertName: string; expertTitle: string | null; text: string; kind: string; origin: string; sourceLinks: string | null }>;
   id: string;
   issues: Array<{ severity: string; title: string; description: string }>;
   parentId: string | null;
-  plainExplanations: Array<{ authorName: string | null; text: string; origin: string }>;
+  plainExplanations: Array<{ authorName: string | null; text: string; origin: string; sourceLinks: string | null }>;
   proposedRevisions: Array<{ proposedText: string }>;
   stableId: string;
   text: string;
@@ -672,6 +674,7 @@ function buildCommentBlocks(fragment: ReaderDbFragment): ReaderCommentBlock[] {
     blocks.push({
       title: "Простыми словами",
       text: formatPlainExplanations(fragment.plainExplanations),
+      sourceLinks: collectSourceLinks(fragment.plainExplanations),
     });
   }
 
@@ -681,14 +684,22 @@ function buildCommentBlocks(fragment: ReaderDbFragment): ReaderCommentBlock[] {
     blocks.push({
       title: "Комментарии экспертов",
       text: formatExpertComments(expertComments),
+      sourceLinks: collectSourceLinks(expertComments),
     });
   }
-  if (recommendations.length > 0) blocks.push({ title: "Практические рекомендации", text: formatExpertComments(recommendations) });
+  if (recommendations.length > 0) {
+    blocks.push({
+      title: "Практические рекомендации",
+      text: formatExpertComments(recommendations),
+      sourceLinks: collectSourceLinks(recommendations),
+    });
+  }
 
   if (fragment.issues.length > 0) {
     blocks.push({
       title: "Ошибки и спорные места",
       text: formatIssues(fragment.issues),
+      sourceLinks: [],
     });
   }
 
@@ -697,10 +708,15 @@ function buildCommentBlocks(fragment: ReaderDbFragment): ReaderCommentBlock[] {
     blocks.push({
       title: "Предложенная редакция",
       text: proposedRevision.proposedText,
+      sourceLinks: [],
     });
   }
 
   return blocks;
+}
+
+function collectSourceLinks(items: Array<{ sourceLinks: string | null }>) {
+  return parseSafeSourceLinks(items.map((item) => item.sourceLinks ?? "").join("\n"));
 }
 
 function getFragmentChangeStatus(

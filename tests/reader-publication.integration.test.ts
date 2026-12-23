@@ -162,8 +162,8 @@ test(
 
       await prisma.plainExplanation.createMany({
         data: [
-          { fragmentId: articleV2.id, text: PUBLISHED_EXPLANATION, status: "published", authorId: expert.id, authorName: expert.displayName },
-          { fragmentId: articleV2.id, text: DRAFT_MARKERS[0], status: "draft" },
+          { fragmentId: articleV2.id, text: PUBLISHED_EXPLANATION, status: "published", sourceLinks: "https://example.org/published Опубликованный источник", authorId: expert.id, authorName: expert.displayName },
+          { fragmentId: articleV2.id, text: DRAFT_MARKERS[0], status: "draft", sourceLinks: "https://example.org/draft-source" },
         ],
       });
       await prisma.expertComment.create({
@@ -259,6 +259,15 @@ test(
       const serialized = JSON.stringify(readerData);
       assert.ok(serialized.includes(PUBLISHED_EXPLANATION));
       assert.ok(serialized.includes(PUBLISHED_EXPERT_NAME));
+      // Found 2026-12-23: sources were entered for explanations and comments but never shown.
+      assert.deepEqual(
+        readerData.fragments
+          .flatMap((fragment) => fragment.blocks)
+          .find((block) => block.title === "Простыми словами")
+          ?.sourceLinks.map((link) => link.href),
+        ["https://example.org/published"],
+      );
+      assert.ok(!serialized.includes("draft-source"), "a draft's source must not leak");
       assert.ok(!serialized.includes(PRIVATE_PASSWORD_HASH));
       assert.ok(!serialized.includes("integration.expert"));
       assert.ok(serialized.includes(PUBLISHED_ISSUE_TITLE));

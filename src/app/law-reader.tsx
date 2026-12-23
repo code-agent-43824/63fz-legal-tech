@@ -1,6 +1,14 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useOptimistic, useState, useTransition } from "react";
+import {
+  Fragment,
+  useActionState,
+  useEffect,
+  useMemo,
+  useOptimistic,
+  useState,
+  useTransition,
+} from "react";
 import type { FormEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ReaderFragment, ReaderTocItem, ReaderVersion } from "@/lib/law-data";
@@ -20,7 +28,7 @@ import {
   type ReaderView,
   type ReaderViewMode,
 } from "@/lib/reader-view";
-import { submitChangeFeedback } from "@/app/feedback-actions";
+import { submitChangeFeedback, type ChangeFeedbackResult } from "@/app/feedback-actions";
 
 type ViewMode = ReaderViewMode;
 type TocNode = ReaderTocItem & { children: TocNode[] };
@@ -328,7 +336,7 @@ export function LawReader({ view }: { view: ReaderView }) {
             <span aria-hidden="true">☰</span>
             <span className="hidden sm:inline">Оглавление</span>
           </button>
-          <h1 className="flex min-w-0 items-baseline gap-2">
+          <h1 className="flex shrink-0 items-baseline gap-2 md:min-w-0 md:shrink">
             <span className="law-text shrink-0 text-lg font-bold tracking-tight">63-ФЗ</span>
             <span className="hidden truncate text-sm text-slate-500 md:block">
               Об электронной подписи
@@ -827,8 +835,8 @@ function ChangeFilterPanel({
           </button>
         ) : null}
       </div>
-      <div className="mt-3 grid gap-2 text-sm">
-        <label className="grid gap-1">
+      <div className="mt-3 grid grid-cols-1 gap-2 text-sm">
+        <label className="grid grid-cols-1 gap-1">
           <span className="text-xs font-medium text-slate-600">Статья</span>
           <input
             className="h-9 rounded-md border border-slate-300 px-3"
@@ -837,7 +845,7 @@ function ChangeFilterPanel({
             value={filters.article}
           />
         </label>
-        <label className="grid gap-1">
+        <label className="grid grid-cols-1 gap-1">
           <span className="text-xs font-medium text-slate-600">Тип изменения</span>
           <select
             className="h-9 rounded-md border border-slate-300 bg-white px-3"
@@ -850,7 +858,7 @@ function ChangeFilterPanel({
             <option value="deleted">Удалено</option>
           </select>
         </label>
-        <label className="grid gap-1">
+        <label className="grid grid-cols-1 gap-1">
           <span className="text-xs font-medium text-slate-600">Пояснение</span>
           <select
             className="h-9 rounded-md border border-slate-300 bg-white px-3"
@@ -862,7 +870,7 @@ function ChangeFilterPanel({
             <option value="published">Опубликовано</option>
           </select>
         </label>
-        <label className="grid gap-1">
+        <label className="grid grid-cols-1 gap-1">
           <span className="text-xs font-medium text-slate-600">Источники</span>
           <select
             className="h-9 rounded-md border border-slate-300 bg-white px-3"
@@ -874,7 +882,7 @@ function ChangeFilterPanel({
             <option value="without">Без источников</option>
           </select>
         </label>
-        <label className="grid gap-1">
+        <label className="grid grid-cols-1 gap-1">
           <span className="text-xs font-medium text-slate-600">Из редакции</span>
           <select
             className="h-9 rounded-md border border-slate-300 bg-white px-3"
@@ -889,7 +897,7 @@ function ChangeFilterPanel({
             ))}
           </select>
         </label>
-        <label className="grid gap-1">
+        <label className="grid grid-cols-1 gap-1">
           <span className="text-xs font-medium text-slate-600">В редакцию</span>
           <select
             className="h-9 rounded-md border border-slate-300 bg-white px-3"
@@ -1123,7 +1131,7 @@ function FragmentArticle({
         ) : null}
         <div className="grid gap-4">
           {fragment.blocks.map((block) => (
-            <CommentBlock key={block.title} title={block.title} text={block.text} />
+            <CommentBlock block={block} key={block.title} />
           ))}
         </div>
       </section>
@@ -1323,13 +1331,34 @@ function DiffSegments({
   );
 }
 
+const FEEDBACK_RESULT_LABELS: Record<ChangeFeedbackResult, string> = {
+  saved: "Спасибо, отзыв учтён.",
+  limited: "Слишком много отзывов подряд. Попробуйте позже.",
+  failed: "Не удалось сохранить отзыв. Попробуйте ещё раз.",
+};
+
 function ChangeFeedbackForm({
   entry,
 }: {
   entry: ReaderFragment["changeHistory"][number];
 }) {
+  const [result, dispatch, isSending] = useActionState(
+    async (_previous: ChangeFeedbackResult | null, formData: FormData) => {
+      try {
+        return await submitChangeFeedback(formData);
+      } catch {
+        // The request itself failed: no connection, or the page is older than the release.
+        return "failed" as const;
+      }
+    },
+    null,
+  );
+
   return (
-    <form action={submitChangeFeedback} className="mt-3 flex min-w-0 flex-wrap items-center gap-2 border-t border-white/70 pt-3 text-xs">
+    <form
+      action={dispatch}
+      className="mt-3 flex min-w-0 flex-wrap items-center gap-2 border-t border-white/70 pt-3 text-xs"
+    >
       <input name="stableId" type="hidden" value={entry.stableId} />
       <input name="fromVersionId" type="hidden" value={entry.fromVersionId} />
       <input name="toVersionId" type="hidden" value={entry.toVersionId} />
@@ -1343,6 +1372,9 @@ function ChangeFeedbackForm({
       <button className="rounded-md border border-slate-200 bg-white px-2 py-1 font-medium text-slate-700 hover:bg-slate-50" name="kind" type="submit" value="error">
         Ошибка
       </button>
+      <span className="font-medium text-slate-700" role="status">
+        {isSending ? "Отправляем…" : result ? FEEDBACK_RESULT_LABELS[result] : ""}
+      </span>
     </form>
   );
 }
@@ -1460,11 +1492,17 @@ function historyBadgeClass(status: ReaderFragment["changeHistory"][number]["stat
   return classes[status];
 }
 
-function CommentBlock({ title, text }: { title: string; text: string }) {
+function CommentBlock({ block }: { block: ReaderFragment["blocks"][number] }) {
   return (
     <div className="rounded-md border border-slate-200 bg-white p-4">
-      <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
-      <p className="wrap-anywhere mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{text}</p>
+      <h3 className="text-sm font-semibold text-slate-900">{block.title}</h3>
+      <p className="wrap-anywhere mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{block.text}</p>
+      {block.sourceLinks.length > 0 ? (
+        <p className="mt-3 text-xs leading-5 text-slate-600">
+          <span className="font-semibold text-slate-900">Источники: </span>
+          <SourceLinks links={block.sourceLinks} />
+        </p>
+      ) : null}
     </div>
   );
 }

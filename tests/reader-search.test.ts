@@ -95,7 +95,7 @@ function makeReaderData(): ReaderData {
         changeStatus: "current",
         commentarySource: "selected",
         references: [],
-        blocks: [{ title: "Простыми словами", text: "Простое объяснение нормы." }],
+        blocks: [{ title: "Простыми словами", text: "Простое объяснение нормы.", sourceLinks: [] }],
         changeHistory: [
           {
             changeId: "63fz.article_18.part_2.point_8..old..current",
