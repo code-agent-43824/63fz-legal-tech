@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getAdminFragments, type AdminFragmentListItem } from "@/lib/admin-data";
 import { withBasePath } from "@/lib/base-path";
 import { getCurrentEditorialActor } from "@/lib/auth";
+import { normalizeSearchText } from "@/lib/reader-search";
 import { logoutAdmin } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -179,7 +180,7 @@ function FragmentRow({ fragment }: { fragment: AdminFragmentListItem }) {
       <div style={{ paddingLeft: `${getDepth(fragment.stableId) * 16}px` }}>
         <a
           className="wrap-anywhere font-medium text-slate-950 underline-offset-4 hover:underline"
-          href={`/63fz/admin/fragments/${fragment.id}`}
+          href={withBasePath(`/admin/fragments/${fragment.id}`)}
         >
           {shortenTitle(fragment.title)}
         </a>
@@ -198,7 +199,7 @@ function filterFragments(
 ) {
   const article = filters.article?.trim();
   const type = filters.type?.trim();
-  const query = filters.q?.trim().toLowerCase();
+  const query = normalizeSearchText(filters.q ?? "");
 
   return fragments.filter((fragment) => {
     if (article && getArticleNumber(fragment.stableId) !== article) {
@@ -210,7 +211,7 @@ function filterFragments(
     }
 
     if (query) {
-      const haystack = `${fragment.title} ${fragment.stableId} ${fragment.text}`.toLowerCase();
+      const haystack = normalizeSearchText(`${fragment.title} ${fragment.stableId} ${fragment.text}`);
       if (!haystack.includes(query)) {
         return false;
       }

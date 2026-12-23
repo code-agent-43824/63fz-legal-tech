@@ -14,10 +14,14 @@ import { deleteChangeExplanation, publishReviewedChange, saveChangeExplanation, 
 
 export const dynamic = "force-dynamic";
 
+/** Every transition brings its own editor; all of them at once made a 4 MB page (2026-12-23). */
+const TRANSITIONS_PER_PAGE = 20;
+
 type AdminChangesPageProps = {
   searchParams: Promise<{
     article?: string;
     fromVersionId?: string;
+    page?: string;
     q?: string;
     source?: string;
     status?: string;
@@ -34,6 +38,9 @@ export default async function AdminChangesPage({ searchParams }: AdminChangesPag
   const filters = await searchParams;
   const [allTransitions, experts] = await Promise.all([getAdminChangeTransitions(filters), getActiveEditorialExperts()]);
   const transitions = actor.role === "admin" ? allTransitions : allTransitions.filter((item) => item.explanation?.reviewerId === actor.id);
+  const pageCount = Math.max(1, Math.ceil(transitions.length / TRANSITIONS_PER_PAGE));
+  const page = Math.min(pageCount, Math.max(1, Math.trunc(Number(filters.page)) || 1));
+  const pageTransitions = transitions.slice((page - 1) * TRANSITIONS_PER_PAGE, page * TRANSITIONS_PER_PAGE);
   const filledCount = transitions.filter((transition) => transition.explanation).length;
 
   return (
@@ -169,14 +176,31 @@ export default async function AdminChangesPage({ searchParams }: AdminChangesPag
               По таким фильтрам изменений не найдено.
             </div>
           ) : (
-            transitions.map((transition) => (
+            pageTransitions.map((transition) => (
               <ChangeEditor actor={actor} experts={experts} transition={transition} key={transitionKey(transition)} />
             ))
           )}
         </section>
+        {pageCount > 1 ? (
+          <nav aria-label="Страницы истории изменений" className="mt-6 flex flex-wrap items-center gap-4 text-sm">
+            {page > 1 ? <a className="text-blue-700 underline-offset-4 hover:underline" href={getPageHref(filters, page - 1)} rel="prev">← Назад</a> : null}
+            <span className="text-slate-600">Страница {page} из {pageCount}</span>
+            {page < pageCount ? <a className="text-blue-700 underline-offset-4 hover:underline" href={getPageHref(filters, page + 1)} rel="next">Дальше →</a> : null}
+          </nav>
+        ) : null}
       </div>
     </main>
   );
+}
+
+function getPageHref(filters: Awaited<AdminChangesPageProps["searchParams"]>, page: number) {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries({ ...filters, page: String(page) })) {
+    if (typeof value === "string" && value) {
+      params.set(name, value);
+    }
+  }
+  return `${withBasePath("/admin/changes")}?${params.toString()}`;
 }
 
 function ChangeEditor({ actor, experts, transition }: { actor: NonNullable<Awaited<ReturnType<typeof getCurrentEditorialActor>>>; experts: ActiveEditorialExpert[]; transition: AdminChangeTransition }) {

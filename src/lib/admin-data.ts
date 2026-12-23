@@ -8,6 +8,7 @@ import {
   lawVersionOrderByAscending,
 } from "@/lib/law-version-order";
 import { PUBLIC_LAW_SLUG, PUBLIC_VERSION_STATUSES } from "@/lib/law-scope";
+import { normalizeSearchText } from "@/lib/reader-search";
 import { buildFullTextSnippet, buildTextDiffSummary } from "@/lib/text-diff";
 import { formatVersionLabel } from "@/lib/version-label";
 
@@ -368,7 +369,7 @@ function filterChangeTransitions(
   filters: AdminChangeFilters,
 ) {
   const article = filters.article?.trim();
-  const query = filters.q?.trim().toLowerCase();
+  const query = normalizeSearchText(filters.q ?? "");
   const fromVersionId = filters.fromVersionId?.trim();
   const source = filters.source?.trim();
   const status = filters.status?.trim();
@@ -415,7 +416,7 @@ function filterChangeTransitions(
     }
 
     if (query) {
-      const haystack = [
+      const haystack = normalizeSearchText([
         transition.stableId,
         transition.title,
         transition.beforeSnippet,
@@ -426,8 +427,7 @@ function filterChangeTransitions(
         transition.explanation?.sourceLinks,
       ]
         .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
+        .join(" "));
       if (!haystack.includes(query)) {
         return false;
       }
