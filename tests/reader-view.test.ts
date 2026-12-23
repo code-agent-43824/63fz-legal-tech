@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ReaderChangeHistoryEntry, ReaderData, ReaderFragment } from "../src/lib/law-data";
 import {
+  buildChangeFilterQuery,
   buildChangeHref,
   buildFragmentPermalink,
   buildReaderHref,
   buildReaderView,
   buildSearchResultHref,
+  EMPTY_CHANGE_FILTERS,
   findFeedPageOf,
   getDefaultNodeStableId,
   parseReaderQuery,
@@ -605,11 +607,16 @@ test("router navigation never uses the href builders", () => {
 // the transition leaves the old view on screen with no sign that anything is happening.
 test("every router navigation runs inside the loading transition", () => {
   const source = readFileSync("src/app/law-reader.tsx", "utf8");
-  const calls = [...source.matchAll(/^.*router\.(?:push|replace)\(.*$/gm)].map((match) => match[0]);
+  const calls = [...source.matchAll(/router\.(?:push|replace)\(/g)];
 
   assert.ok(calls.length > 0, "the reader navigates with the router");
-  for (const line of calls) {
-    assert.match(line, /startTransition\(\(\) => router\./, `navigation outside the transition: ${line.trim()}`);
+  for (const { index } of calls) {
+    // Either `startTransition(() => router…` or a block body with other statements before the call.
+    assert.match(
+      source.slice(0, index),
+      /startTransition\(\(\) => (?:\{[^}]*)?$/,
+      `navigation outside the transition: ${source.slice(index, index + 80)}`,
+    );
   }
   assert.match(source, /aria-busy=\{isNavigating\}/, "the reader marks the view busy while loading");
 });
@@ -625,4 +632,25 @@ test("every raw reader link goes through a base-path-aware builder", () => {
       `raw link must not be built from the bare pathname: ${match[1]}`,
     );
   }
+});
+
+test("a change filter query carries every filter and keeps the rest of the URL", () => {
+  const current = new URLSearchParams("version=v1&q=ключ&changeType=changed&change=c1");
+  const filters = { ...EMPTY_CHANGE_FILTERS, article: "17.1", type: "introduced" };
+
+  const next = new URLSearchParams(buildChangeFilterQuery(current, filters));
+  assert.deepEqual(Object.fromEntries(next), {
+    version: "v1",
+    q: "ключ",
+    changeType: "introduced",
+    changeArticle: "17.1",
+  });
+  assert.deepEqual(parseReaderQuery(Object.fromEntries(next)).filters, filters);
+  assert.equal(buildChangeFilterQuery(next, EMPTY_CHANGE_FILTERS), "version=v1&q=%D0%BA%D0%BB%D1%8E%D1%87");
+});
+
+test("the filter controls show the entered value before the server answers", () => {
+  const source = readFileSync("src/app/law-reader.tsx", "utf8");
+
+  assert.match(source, /const \[changeFilters, showChangeFilters\] = useOptimistic\(view\.filters\)/);
 });

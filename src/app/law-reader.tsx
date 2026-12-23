@@ -1,17 +1,18 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useOptimistic, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ReaderFragment, ReaderTocItem, ReaderVersion } from "@/lib/law-data";
 import { formatLawReferenceLabel, type LawReference } from "@/lib/law-references";
 import type { ReaderSearchResult } from "@/lib/reader-search";
 import {
+  buildChangeFilterQuery,
   buildChangeHref,
   buildFragmentPermalink,
   buildReaderHref,
   buildSearchResultHref,
-  changeFilterQueryName,
+  EMPTY_CHANGE_FILTERS,
   resolveAnchorPageTarget,
   type ChangeFilters,
   type MissingNode,
@@ -39,7 +40,10 @@ export function LawReader({ view }: { view: ReaderView }) {
   // The server already resolved what this URL displays; the client renders it rather than
   // recomputing it from the query string.
   const { mode, selectedChangeId, selectedStableId } = view;
-  const changeFilters = view.filters;
+  // The filter controls show what the reader entered at once, not what the last server answer was for:
+  // bound to `view.filters` alone, the field was reset between keystrokes and "17" became "7"
+  // (found 2026-12-23).
+  const [changeFilters, showChangeFilters] = useOptimistic(view.filters);
   const searchQuery = searchParams.get("q") ?? "";
   const tree = useMemo(() => buildTree(view.toc), [view.toc]);
   const tocByStableId = useMemo(
@@ -223,33 +227,19 @@ export function LawReader({ view }: { view: ReaderView }) {
   }
 
   function updateChangeFilter(name: keyof ChangeFilters, value: string) {
-    const params = new URLSearchParams(searchParams.toString());
-    const queryName = changeFilterQueryName(name);
-    if (value) {
-      params.set(queryName, value);
-    } else {
-      params.delete(queryName);
-    }
-    params.delete("change");
-    const query = params.toString();
-    startTransition(() => router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false }));
+    applyChangeFilters({ ...changeFilters, [name]: value });
   }
 
   function clearChangeFilters() {
-    const params = new URLSearchParams(searchParams.toString());
-    for (const key of [
-      "change",
-      "changeArticle",
-      "changeFrom",
-      "changeSource",
-      "changeStatus",
-      "changeTo",
-      "changeType",
-    ]) {
-      params.delete(key);
-    }
-    const query = params.toString();
-    startTransition(() => router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false }));
+    applyChangeFilters(EMPTY_CHANGE_FILTERS);
+  }
+
+  function applyChangeFilters(filters: ChangeFilters) {
+    const query = buildChangeFilterQuery(new URLSearchParams(searchParams.toString()), filters);
+    startTransition(() => {
+      showChangeFilters(filters);
+      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    });
   }
 
   function getFragmentPermalink(fragment: ReaderFragment) {

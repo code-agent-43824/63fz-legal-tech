@@ -401,16 +401,37 @@ function hasNonArticleChangeFilters(filters: ChangeFilters) {
   );
 }
 
-export function changeFilterQueryName(name: keyof ChangeFilters) {
-  const names: Record<keyof ChangeFilters, string> = {
-    article: "changeArticle",
-    fromVersionId: "changeFrom",
-    source: "changeSource",
-    status: "changeStatus",
-    toVersionId: "changeTo",
-    type: "changeType",
-  };
-  return names[name];
+const CHANGE_FILTER_QUERY_NAMES: Record<keyof ChangeFilters, string> = {
+  article: "changeArticle",
+  fromVersionId: "changeFrom",
+  source: "changeSource",
+  status: "changeStatus",
+  toVersionId: "changeTo",
+  type: "changeType",
+};
+
+export const EMPTY_CHANGE_FILTERS: ChangeFilters = {
+  article: "",
+  fromVersionId: "",
+  source: "",
+  status: "",
+  toVersionId: "",
+  type: "",
+};
+
+/** The query of a view with exactly these filters. A selected change does not survive a new filter. */
+export function buildChangeFilterQuery(current: URLSearchParams, filters: ChangeFilters) {
+  const params = new URLSearchParams(current.toString());
+  for (const [name, queryName] of Object.entries(CHANGE_FILTER_QUERY_NAMES)) {
+    const value = filters[name as keyof ChangeFilters];
+    if (value) {
+      params.set(queryName, value);
+    } else {
+      params.delete(queryName);
+    }
+  }
+  params.delete("change");
+  return params.toString();
 }
 
 function getArticleNumber(stableId: string) {
