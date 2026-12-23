@@ -41,7 +41,8 @@ test(
 
     async function resetLaw() {
       await prisma.law.deleteMany({ where: { slug: PUBLIC_LAW_SLUG } });
-      await prisma.editorialUser.deleteMany({});
+      // Only its own user: other test files share the database at the same time.
+      await prisma.editorialUser.deleteMany({ where: { username: "integration.expert" } });
     }
 
     async function createVersionFragments({
