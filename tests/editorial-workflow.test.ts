@@ -63,7 +63,7 @@ test("the rendered checklist submits what the server reads", () => {
 test("both publication forms use the shared checklist", () => {
   for (const page of ["fragments/[id]/page.tsx", "changes/page.tsx"]) {
     const source = readFileSync(new URL(`../src/app/admin/${page}`, import.meta.url), "utf8");
-    const form = source.match(/<form action=\{publishReviewed\w+\}[\s\S]*?<\/form>/)?.[0] ?? "";
+    const form = source.match(/<ActionForm action=\{publishReviewed\w+\}[\s\S]*?<\/ActionForm>/)?.[0] ?? "";
     assert.match(form, /<ReviewChecklistFields /, page);
     assert.doesNotMatch(form, /type="checkbox"/, page);
   }

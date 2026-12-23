@@ -1,26 +1,31 @@
 "use server";
 
+import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { readOptionalShortText, readRecordId, readRequiredText } from "@/lib/admin-validation";
-import { getCurrentEditorialActor } from "@/lib/auth";
 import { recordEditorialAudit } from "@/lib/editorial-audit";
+import { EditorialInputError } from "@/lib/editorial-input-error";
 import { hashEditorialPassword } from "@/lib/editorial-password";
 import { assertEditorialUsername, type EditorialActor } from "@/lib/editorial-policy";
 import { prisma } from "@/lib/prisma";
 import { invalidatePublicReaderCache } from "@/lib/reader-cache";
-import { withBasePath } from "@/lib/base-path";
+import { editorialAction, requireEditorialActor } from "../editorial-action";
 
-export async function createExpert(formData: FormData) {
+export const createExpert = editorialAction(async (formData) => {
   const actor = await requireAdministrator();
   const username = assertEditorialUsername(readRequiredText(formData, "username", 50));
   const displayName = readRequiredText(formData, "displayName", 300);
   const professionalTitle = readOptionalShortText(formData, "professionalTitle");
   const passwordHash = await hashEditorialPassword(readRequiredText(formData, "password", 200));
 
-  const user = await prisma.editorialUser.create({
-    data: { username, displayName, professionalTitle, passwordHash, role: "expert" },
-  });
+  const user = await prisma.editorialUser
+    .create({ data: { username, displayName, professionalTitle, passwordHash, role: "expert" } })
+    .catch((error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        throw new EditorialInputError(`Логин «${username}» уже занят.`);
+      }
+      throw error;
+    });
   await recordEditorialAudit({
     actor,
     action: "user.create",
@@ -30,16 +35,16 @@ export async function createExpert(formData: FormData) {
     details: { role: user.role },
   });
   revalidatePath("/admin/users");
-}
+});
 
-export async function updateExpert(formData: FormData) {
+export const updateExpert = editorialAction(async (formData) => {
   const actor = await requireAdministrator();
   const id = readRecordId(formData, "id");
   const displayName = readRequiredText(formData, "displayName", 300);
   const professionalTitle = readOptionalShortText(formData, "professionalTitle");
   const status = String(formData.get("status") ?? "");
   if (status !== "active" && status !== "disabled") {
-    throw new Error("Unsupported account status");
+    throw new EditorialInputError("Неизвестный статус учётной записи.");
   }
 
   const user = await prisma.$transaction(async (tx) => {
@@ -62,9 +67,9 @@ export async function updateExpert(formData: FormData) {
   await invalidatePublicReaderCache();
   revalidatePath("/");
   revalidatePath("/admin/users");
-}
+});
 
-export async function resetExpertPassword(formData: FormData) {
+export const resetExpertPassword = editorialAction(async (formData) => {
   const actor = await requireAdministrator();
   const id = readRecordId(formData, "id");
   const passwordHash = await hashEditorialPassword(readRequiredText(formData, "password", 200));
@@ -80,11 +85,12 @@ export async function resetExpertPassword(formData: FormData) {
     targetUserId: user.id,
   });
   revalidatePath("/admin/users");
-}
+});
 
 async function requireAdministrator(): Promise<EditorialActor> {
-  const actor = await getCurrentEditorialActor();
-  if (!actor) redirect(withBasePath("/admin/login"));
-  if (actor.role !== "admin") redirect(withBasePath("/admin"));
+  const actor = await requireEditorialActor();
+  if (actor.role !== "admin") {
+    throw new EditorialInputError("Управлять учётными записями может только администратор.");
+  }
   return actor;
 }

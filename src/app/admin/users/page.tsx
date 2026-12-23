@@ -3,6 +3,7 @@ import { getCurrentEditorialActor } from "@/lib/auth";
 import { withBasePath } from "@/lib/base-path";
 import { MIN_EDITORIAL_PASSWORD_LENGTH } from "@/lib/editorial-password";
 import { prisma } from "@/lib/prisma";
+import { ActionForm } from "../action-form";
 import { createExpert, resetExpertPassword, updateExpert } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -26,13 +27,13 @@ export default async function EditorialUsersPage() {
 
         <section className="mt-6 rounded-md border border-slate-200 bg-white p-5">
           <h2 className="text-lg font-semibold">Пригласить эксперта</h2>
-          <form action={createExpert} className="mt-4 grid gap-3 md:grid-cols-2">
+          <ActionForm action={createExpert} resetOnSuccess className="mt-4 grid gap-3 md:grid-cols-2">
             <Field label="Логин" name="username" required />
             <Field label="Имя для публикации" name="displayName" required />
             <Field label="Должность / описание" name="professionalTitle" />
             <Field label={`Временный пароль (от ${MIN_EDITORIAL_PASSWORD_LENGTH} символов)`} name="password" required type="password" />
             <button className="rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white md:col-span-2" type="submit">Создать аккаунт</button>
-          </form>
+          </ActionForm>
         </section>
 
         <section className="mt-6 grid gap-4">
@@ -42,18 +43,18 @@ export default async function EditorialUsersPage() {
                 <div><h2 className="font-semibold">{user.displayName}</h2><p className="text-sm text-slate-600">{user.username} · {user.status}</p></div>
                 <p className="text-xs text-slate-500">Последний вход: {user.lastLoginAt ? user.lastLoginAt.toLocaleString("ru-RU") : "ещё не входил"}</p>
               </div>
-              <form action={updateExpert} className="mt-4 grid gap-3 md:grid-cols-3">
+              <ActionForm action={updateExpert} className="mt-4 grid gap-3 md:grid-cols-3">
                 <input name="id" type="hidden" value={user.id} />
                 <Field defaultValue={user.displayName} label="Имя для публикации" name="displayName" required />
                 <Field defaultValue={user.professionalTitle ?? ""} label="Должность / описание" name="professionalTitle" />
                 <label className="grid gap-1 text-sm"><span className="font-medium text-slate-700">Статус</span><select className="h-10 rounded-md border border-slate-300 bg-white px-3" defaultValue={user.status} name="status"><option value="active">active</option><option value="disabled">disabled</option></select></label>
                 <button className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium md:col-span-3" type="submit">Сохранить профиль</button>
-              </form>
-              <form action={resetExpertPassword} className="mt-3 flex flex-col gap-3 sm:flex-row">
+              </ActionForm>
+              <ActionForm action={resetExpertPassword} resetOnSuccess className="mt-3 flex flex-col gap-3 sm:flex-row">
                 <input name="id" type="hidden" value={user.id} />
                 <input aria-label="Новый пароль" className="h-10 min-w-0 flex-1 rounded-md border border-slate-300 px-3 text-sm" minLength={MIN_EDITORIAL_PASSWORD_LENGTH} name="password" placeholder="Новый временный пароль" required type="password" />
                 <button className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium" type="submit">Сменить пароль</button>
-              </form>
+              </ActionForm>
             </article>
           ))}
         </section>

@@ -1,5 +1,6 @@
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { EditorialInputError } from "@/lib/editorial-input-error";
 
 const scrypt = promisify(scryptCallback);
 const PASSWORD_PREFIX = "scrypt-v1";
@@ -41,6 +42,6 @@ export async function verifyEditorialPassword(password: string, encodedHash: str
 
 export function assertEditorialPassword(password: string) {
   if (password.length < MIN_EDITORIAL_PASSWORD_LENGTH || password.length > 200) {
-    throw new Error(`Password must be between ${MIN_EDITORIAL_PASSWORD_LENGTH} and 200 characters`);
+    throw new EditorialInputError(`Пароль: от ${MIN_EDITORIAL_PASSWORD_LENGTH} до 200 символов.`);
   }
 }

@@ -1,3 +1,5 @@
+import { EditorialInputError } from "@/lib/editorial-input-error";
+
 export const EDITORIAL_USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,49}$/;
 
 export type EditorialActor =
@@ -25,7 +27,7 @@ export function normalizeEditorialUsername(username: string) {
 export function assertEditorialUsername(username: string) {
   const normalized = normalizeEditorialUsername(username);
   if (!EDITORIAL_USERNAME_PATTERN.test(normalized) || normalized === "admin") {
-    throw new Error("Username must be 3-50 latin letters, digits, dots, hyphens or underscores and cannot be admin");
+    throw new EditorialInputError("Логин: от 3 до 50 латинских букв, цифр, точек, дефисов или подчёркиваний; «admin» занят.");
   }
   return normalized;
 }

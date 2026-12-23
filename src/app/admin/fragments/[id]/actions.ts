@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import {
   readContentKind,
   readIssueSeverity,
@@ -13,9 +12,8 @@ import {
   readRevisionStatus,
   requireDeleteConfirmation,
 } from "@/lib/admin-validation";
-import { getCurrentEditorialActor } from "@/lib/auth";
-import { withBasePath } from "@/lib/base-path";
 import { recordEditorialAudit } from "@/lib/editorial-audit";
+import { EditorialInputError } from "@/lib/editorial-input-error";
 import {
   canCreateEditorialContent,
   canDeleteEditorialContent,
@@ -33,12 +31,13 @@ import {
 } from "@/lib/editorial-workflow";
 import { prisma } from "@/lib/prisma";
 import { invalidatePublicReaderCache } from "@/lib/reader-cache";
+import { editorialAction, requireEditorialActor } from "../../editorial-action";
 
-export async function createContent(formData: FormData) {
-  const actor = await requireActor();
+export const createContent = editorialAction(async (formData) => {
+  const actor = await requireEditorialActor();
   const fragmentId = readRecordId(formData, "fragmentId");
   const kind = readContentKind(formData);
-  if (!canCreateEditorialContent(actor, kind)) throw new Error("Insufficient permissions for this content type");
+  if (!canCreateEditorialContent(actor, kind)) throw new EditorialInputError("Недостаточно прав для материала этого типа.");
   ensureDatabase();
 
   let createdId: string;
@@ -101,16 +100,16 @@ export async function createContent(formData: FormData) {
     await recordEditorialAudit({ actor, action: "content.create", entityType: kind, entityId: createdId, details: { fragmentId, status: String(formData.get("status") ?? "") } });
   }
   await revalidateFragment(fragmentId);
-}
+});
 
-export async function updateContent(formData: FormData) {
-  const actor = await requireActor();
+export const updateContent = editorialAction(async (formData) => {
+  const actor = await requireEditorialActor();
   const fragmentId = readRecordId(formData, "fragmentId");
   const id = readRecordId(formData, "id");
   const kind = readContentKind(formData);
   ensureDatabase();
   const existing = await getContentRecord(kind, id, fragmentId);
-  if (!canEditEditorialContent(actor, kind, existing.authorId)) throw new Error("You may only edit your own expert contributions");
+  if (!canEditEditorialContent(actor, kind, existing.authorId)) throw new EditorialInputError("Редактировать можно только собственные материалы.");
 
   if (kind === "explanation" || kind === "comment") {
     const responsible = actor.role === "admin" ? await resolveResponsibleExpert(actor, formData) : await requireActorExpert(actor);
@@ -176,41 +175,41 @@ export async function updateContent(formData: FormData) {
     await recordEditorialAudit({ actor, action: "content.update", entityType: kind, entityId: id, details: { fragmentId, beforeStatus: existing.status, afterStatus: String(formData.get("status") ?? "") } });
   }
   await revalidateFragment(fragmentId);
-}
+});
 
-export async function submitContentForReview(formData: FormData) {
-  const actor = await requireActor();
+export const submitContentForReview = editorialAction(async (formData) => {
+  const actor = await requireEditorialActor();
   const { fragmentId, id, kind, record } = await readWorkflowRecord(formData);
-  if (!canSubmitEditorialReview(actor, record.authorId, record.status)) throw new Error("Only the responsible expert may submit this draft for review");
+  if (!canSubmitEditorialReview(actor, record.authorId, record.status)) throw new EditorialInputError("Передать на проверку может только ответственный эксперт, и только черновик или снятый материал.");
   await setContributionWorkflowState(kind, id, { status: "in_review", reviewedAt: null, reviewedContentSha256: null });
   await recordEditorialAudit({ actor, action: "content.submit-review", entityType: kind, entityId: id, details: { fragmentId, origin: record.origin } });
   await revalidateFragment(fragmentId);
-}
+});
 
-export async function publishReviewedContent(formData: FormData) {
-  const actor = await requireActor();
+export const publishReviewedContent = editorialAction(async (formData) => {
+  const actor = await requireEditorialActor();
   const { fragmentId, id, kind, record } = await readWorkflowRecord(formData);
   const checklist = readEditorialReviewChecklist(formData);
-  if (!canPublishEditorialReview(actor, record.authorId, record.status, checklist)) throw new Error("Publication requires the responsible expert, review state, all checklist confirmations, and explicit responsibility");
+  if (!canPublishEditorialReview(actor, record.authorId, record.status, checklist)) throw new EditorialInputError("Опубликовать может только ответственный эксперт: материал должен быть на проверке, а все пункты чек-листа отмечены.");
   const contentHash = hashContributionRecord(kind, record);
   const reviewedAt = new Date();
   await setContributionWorkflowState(kind, id, { status: "published", reviewedAt, reviewedContentSha256: contentHash });
   await recordEditorialAudit({ actor, action: "content.publish-reviewed", entityType: kind, entityId: id, details: { fragmentId, origin: record.origin, contentHash, checklist } });
   await revalidateFragment(fragmentId);
-}
+});
 
-export async function unpublishContent(formData: FormData) {
-  const actor = await requireActor();
+export const unpublishContent = editorialAction(async (formData) => {
+  const actor = await requireEditorialActor();
   const { fragmentId, id, kind, record } = await readWorkflowRecord(formData);
-  if (!canUnpublishEditorialContribution(actor, record.authorId, record.status)) throw new Error("Only the author or administrator may unpublish a published contribution");
+  if (!canUnpublishEditorialContribution(actor, record.authorId, record.status)) throw new EditorialInputError("Снять опубликованный материал может только его автор или администратор.");
   await setContributionWorkflowState(kind, id, { status: "unpublished" });
   await recordEditorialAudit({ actor, action: "content.unpublish", entityType: kind, entityId: id, details: { fragmentId, contentHash: record.reviewedContentSha256 } });
   await revalidateFragment(fragmentId);
-}
+});
 
-export async function deleteContent(formData: FormData) {
-  const actor = await requireActor();
-  if (!canDeleteEditorialContent(actor)) throw new Error("Only administrators may delete contributions");
+export const deleteContent = editorialAction(async (formData) => {
+  const actor = await requireEditorialActor();
+  if (!canDeleteEditorialContent(actor)) throw new EditorialInputError("Удалять материалы может только администратор.");
   requireDeleteConfirmation(formData);
   const fragmentId = readRecordId(formData, "fragmentId");
   const id = readRecordId(formData, "id");
@@ -223,13 +222,13 @@ export async function deleteContent(formData: FormData) {
   else await prisma.proposedRevision.delete({ where: { id } });
   await recordEditorialAudit({ actor, action: "content.delete", entityType: kind, entityId: id, details: { fragmentId, status: existing.status } });
   await revalidateFragment(fragmentId);
-}
+});
 
 async function readWorkflowRecord(formData: FormData) {
   const fragmentId = readRecordId(formData, "fragmentId");
   const id = readRecordId(formData, "id");
   const kind = readContentKind(formData);
-  if (kind !== "explanation" && kind !== "comment") throw new Error("This content type does not use expert review workflow");
+  if (kind !== "explanation" && kind !== "comment") throw new EditorialInputError("Материалы этого типа не проходят экспертную проверку.");
   const record = await getContentRecord(kind, id, fragmentId);
   return { fragmentId, id, kind, record } as const;
 }
@@ -247,43 +246,37 @@ function hashContributionRecord(kind: "explanation" | "comment", record: Awaited
 
 async function resolveResponsibleExpert(actor: EditorialActor, formData: FormData) {
   if (actor.kind === "user" && actor.role === "expert") return requireActorExpert(actor);
-  if (actor.role !== "admin") throw new Error("Only an administrator can assign another expert");
+  if (actor.role !== "admin") throw new EditorialInputError("Назначить другого эксперта может только администратор.");
   const authorId = readRecordId(formData, "authorId");
   const user = await prisma.editorialUser.findFirst({ where: { id: authorId, role: "expert", status: "active" }, select: { id: true, displayName: true, professionalTitle: true } });
-  if (!user) throw new Error("An active expert account is required");
+  if (!user) throw new EditorialInputError("Выберите эксперта с действующей учётной записью.");
   return user;
 }
 
 function requireActorExpert(actor: EditorialActor) {
-  if (actor.kind !== "user" || actor.role !== "expert") throw new Error("An attributable expert account is required");
+  if (actor.kind !== "user" || actor.role !== "expert") throw new EditorialInputError("Нужна именная учётная запись эксперта.");
   return { id: actor.id, displayName: actor.displayName, professionalTitle: actor.professionalTitle };
-}
-
-async function requireActor(): Promise<EditorialActor> {
-  const actor = await getCurrentEditorialActor();
-  if (!actor) redirect(withBasePath("/admin/login"));
-  return actor;
 }
 
 async function getContentRecord(kind: string, id: string, fragmentId: string) {
   if (kind === "explanation") {
     const item = await prisma.plainExplanation.findUnique({ where: { id }, select: { authorId: true, fragmentId: true, status: true, origin: true, sourceLinks: true, text: true, reviewedContentSha256: true } });
-    if (!item || item.fragmentId !== fragmentId) throw new Error("Explanation not found in fragment");
+    if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Пояснение не найдено: возможно, его уже удалили. Обновите страницу.");
     return { ...item, contributionKind: null };
   }
   if (kind === "comment") {
     const item = await prisma.expertComment.findUnique({ where: { id }, select: { authorId: true, fragmentId: true, status: true, origin: true, sourceLinks: true, text: true, kind: true, reviewedContentSha256: true } });
-    if (!item || item.fragmentId !== fragmentId) throw new Error("Comment not found in fragment");
+    if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Комментарий не найден: возможно, его уже удалили. Обновите страницу.");
     return { ...item, contributionKind: item.kind };
   }
   if (kind === "issue") {
     const item = await prisma.issue.findUnique({ where: { id }, select: { fragmentId: true, status: true } });
-    if (!item || item.fragmentId !== fragmentId) throw new Error("Issue not found in fragment");
+    if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Запись не найдена: возможно, её уже удалили. Обновите страницу.");
     return { ...item, authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
   }
   if (kind === "revision") {
     const item = await prisma.proposedRevision.findUnique({ where: { id }, select: { fragmentId: true, status: true } });
-    if (!item || item.fragmentId !== fragmentId) throw new Error("Revision not found in fragment");
+    if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Предложенная редакция не найдена: возможно, её уже удалили. Обновите страницу.");
     return { ...item, authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
   }
   throw new Error("Unsupported content kind");

@@ -8,6 +8,7 @@ import {
 import { getCurrentEditorialActor } from "@/lib/auth";
 import { withBasePath } from "@/lib/base-path";
 import { logoutAdmin } from "../actions";
+import { ActionForm } from "../action-form";
 import { ReviewChecklistFields } from "../review-checklist-fields";
 import { deleteChangeExplanation, publishReviewedChange, saveChangeExplanation, submitChangeForReview, unpublishChange } from "./actions";
 
@@ -220,12 +221,12 @@ function ChangeEditor({ actor, experts, transition }: { actor: NonNullable<Await
         </div>
 
         <div className="min-w-0">
-          <form action={saveChangeExplanation} className="rounded-md border border-slate-200 bg-slate-50 p-4">
+          <ActionForm action={saveChangeExplanation} className="rounded-md border border-slate-200 bg-slate-50 p-4">
             <input name="stableId" type="hidden" value={transition.stableId} />
             <input name="fromVersionId" type="hidden" value={transition.fromVersionId} />
             <input name="toVersionId" type="hidden" value={transition.toVersionId} />
             <div className="grid gap-3">
-              {actor.role === "admin" ? <Select defaultValue={transition.explanation?.reviewerId ?? ""} label="Ответственный эксперт" name="reviewerId" options={["", ...experts.map((item) => item.id)]} labels={["Выберите эксперта", ...experts.map((item) => item.displayName)]} /> : <p className="text-sm">Ответственный: <strong>{actor.displayName}</strong></p>}
+              {actor.role === "admin" ? <Select defaultValue={transition.explanation?.reviewerId ?? ""} label="Ответственный эксперт" name="reviewerId" required options={["", ...experts.map((item) => item.id)]} labels={["Выберите эксперта", ...experts.map((item) => item.displayName)]} /> : <p className="text-sm">Ответственный: <strong>{actor.displayName}</strong></p>}
               <Select defaultValue={transition.explanation?.origin ?? "human"} label="Происхождение черновика" name="origin" options={["human", "ai_assisted"]} labels={["Авторский текст", "Подготовлен с помощью ИИ"]} />
               <TextArea
                 defaultValue={transition.explanation?.reason ?? ""}
@@ -251,14 +252,14 @@ function ChangeEditor({ actor, experts, transition }: { actor: NonNullable<Await
             <button className="mt-4 rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white" type="submit">
               Сохранить как черновик
             </button>
-          </form>
+          </ActionForm>
 
-          {transition.explanation && actor.role === "expert" && transition.explanation.reviewerId === actor.id && (transition.explanation.status === "draft" || transition.explanation.status === "unpublished") ? <form action={submitChangeForReview} className="mt-3"><input name="id" type="hidden" value={transition.explanation.id} /><button className="rounded-md border border-slate-400 bg-white px-4 py-2 text-sm font-medium">Передать на проверку</button></form> : null}
-          {transition.explanation && actor.role === "expert" && transition.explanation.reviewerId === actor.id && transition.explanation.status === "in_review" ? <form action={publishReviewedChange} className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 p-3"><p className="text-sm font-semibold">Проверка перед публикацией</p><ReviewChecklistFields labels={{ factualAccuracy: "Факты и трактовка проверены", sources: "Источники проверены", scope: "Редакционный текст отделён от закона", version: "Редакция закона проверена", responsibility: "Принимаю именную ответственность" }} /><input name="id" type="hidden" value={transition.explanation.id}/><button className="mt-3 rounded-md bg-emerald-900 px-4 py-2 text-sm font-medium text-white">Опубликовать</button></form> : null}
-          {transition.explanation && transition.explanation.status === "published" && (actor.role === "admin" || transition.explanation.reviewerId === actor.id) ? <form action={unpublishChange} className="mt-3"><input name="id" type="hidden" value={transition.explanation.id}/><button className="rounded-md border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-medium">Снять с публикации</button></form> : null}
+          {transition.explanation && actor.role === "expert" && transition.explanation.reviewerId === actor.id && (transition.explanation.status === "draft" || transition.explanation.status === "unpublished") ? <ActionForm action={submitChangeForReview} className="mt-3"><input name="id" type="hidden" value={transition.explanation.id} /><button className="rounded-md border border-slate-400 bg-white px-4 py-2 text-sm font-medium">Передать на проверку</button></ActionForm> : null}
+          {transition.explanation && actor.role === "expert" && transition.explanation.reviewerId === actor.id && transition.explanation.status === "in_review" ? <ActionForm action={publishReviewedChange} className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 p-3"><p className="text-sm font-semibold">Проверка перед публикацией</p><ReviewChecklistFields labels={{ factualAccuracy: "Факты и трактовка проверены", sources: "Источники проверены", scope: "Редакционный текст отделён от закона", version: "Редакция закона проверена", responsibility: "Принимаю именную ответственность" }} /><input name="id" type="hidden" value={transition.explanation.id}/><button className="mt-3 rounded-md bg-emerald-900 px-4 py-2 text-sm font-medium text-white">Опубликовать</button></ActionForm> : null}
+          {transition.explanation && transition.explanation.status === "published" && (actor.role === "admin" || transition.explanation.reviewerId === actor.id) ? <ActionForm action={unpublishChange} className="mt-3"><input name="id" type="hidden" value={transition.explanation.id}/><button className="rounded-md border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-medium">Снять с публикации</button></ActionForm> : null}
 
           {transition.explanation && actor.role === "admin" ? (
-            <form action={deleteChangeExplanation} className="mt-2">
+            <ActionForm action={deleteChangeExplanation} className="mt-2">
               <input name="id" type="hidden" value={transition.explanation.id} />
               <label className="flex items-center gap-2 text-sm text-slate-600">
                 <input className="h-4 w-4" name="confirmDelete" type="checkbox" value="yes" />
@@ -267,7 +268,7 @@ function ChangeEditor({ actor, experts, transition }: { actor: NonNullable<Await
               <button className="mt-2 text-sm text-red-700 underline-offset-4 hover:underline" type="submit">
                 Удалить пояснение
               </button>
-            </form>
+            </ActionForm>
           ) : null}
         </div>
       </div>
@@ -298,17 +299,19 @@ function Select({
   name,
   options,
   labels,
+  required,
 }: {
   defaultValue: string;
   label: string;
   name: string;
   options: string[];
   labels?: string[];
+  required?: boolean;
 }) {
   return (
     <label className="block">
       <span className="text-sm font-medium text-slate-700">{label}</span>
-      <select className="mt-1 h-10 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 text-sm" defaultValue={defaultValue} name={name}>
+      <select className="mt-1 h-10 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 text-sm" defaultValue={defaultValue} name={name} required={required}>
         {options.map((option, index) => (
           <option key={option} value={option}>
             {labels?.[index] ?? option}

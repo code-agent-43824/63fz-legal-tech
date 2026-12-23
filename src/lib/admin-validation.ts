@@ -1,3 +1,5 @@
+import { EditorialInputError } from "@/lib/editorial-input-error";
+
 const PUBLICATION_STATUSES = ["draft", "published"] as const;
 const CONTENT_KINDS = ["explanation", "comment", "issue", "revision"] as const;
 const ISSUE_TYPES = [
@@ -17,6 +19,27 @@ const STABLE_ID_PATTERN = /^63fz(?:\.[a-z0-9_]+)+$/i;
 const MAX_SHORT_TEXT_LENGTH = 300;
 const MAX_LONG_TEXT_LENGTH = 10000;
 const MAX_SOURCE_LINKS_LENGTH = 3000;
+
+const FIELD_LABELS: Record<string, string> = {
+  authorId: "Ответственный эксперт",
+  description: "Описание",
+  displayName: "Имя для публикации",
+  originalText: "Оригинальный текст",
+  password: "Пароль",
+  practicalMeaning: "Практический смысл",
+  professionalTitle: "Должность / описание",
+  proposedText: "Предложенный текст",
+  purpose: "Цель изменения",
+  rationale: "Обоснование",
+  reason: "Причина изменения",
+  severity: "Серьёзность",
+  sourceLinks: "Источники",
+  status: "Статус",
+  text: "Текст",
+  title: "Заголовок",
+  type: "Тип",
+  username: "Логин",
+};
 
 export type ContentKind = (typeof CONTENT_KINDS)[number];
 
@@ -47,7 +70,7 @@ export function readRevisionStatus(formData: FormData) {
 export function readRecordId(formData: FormData, key: string) {
   const value = readRequired(formData, key, MAX_SHORT_TEXT_LENGTH);
   if (!ID_PATTERN.test(value)) {
-    throw new Error(`${key} has invalid characters`);
+    throw fieldError(key, "недопустимые символы");
   }
   return value;
 }
@@ -55,7 +78,7 @@ export function readRecordId(formData: FormData, key: string) {
 export function readStableId(formData: FormData, key: string) {
   const value = readRequired(formData, key, MAX_SHORT_TEXT_LENGTH);
   if (!STABLE_ID_PATTERN.test(value)) {
-    throw new Error(`${key} has invalid stable ID format`);
+    throw fieldError(key, "неверный идентификатор фрагмента");
   }
   return value;
 }
@@ -88,14 +111,18 @@ export function readOptionalSourceLinks(formData: FormData, key: string) {
 
 export function requireDeleteConfirmation(formData: FormData) {
   if (String(formData.get("confirmDelete") ?? "") !== "yes") {
-    throw new Error("Delete confirmation is required");
+    throw new EditorialInputError("Отметьте «Подтверждаю удаление», чтобы удалить.");
   }
+}
+
+function fieldError(key: string, problem: string) {
+  return new EditorialInputError(`${FIELD_LABELS[key] ?? key}: ${problem}.`);
 }
 
 function readEnum<const T extends readonly string[]>(formData: FormData, key: string, values: T) {
   const value = readRequired(formData, key, MAX_SHORT_TEXT_LENGTH);
   if (!values.includes(value)) {
-    throw new Error(`${key} has unsupported value`);
+    throw fieldError(key, "неизвестное значение");
   }
   return value as T[number];
 }
@@ -104,7 +131,7 @@ function readRequired(formData: FormData, key: string, maxLength: number) {
   const value = String(formData.get(key) ?? "").trim();
 
   if (!value) {
-    throw new Error(`${key} is required`);
+    throw fieldError(key, "заполните поле");
   }
 
   assertMaxLength(value, key, maxLength);
@@ -113,7 +140,7 @@ function readRequired(formData: FormData, key: string, maxLength: number) {
 
 function assertMaxLength(value: string, key: string, maxLength: number) {
   if (value.length > maxLength) {
-    throw new Error(`${key} must be ${maxLength} characters or fewer`);
+    throw fieldError(key, `не больше ${maxLength} символов, сейчас ${value.length}`);
   }
 }
 
@@ -121,7 +148,7 @@ function validateSourceLinkText(value: string, key: string) {
   const protocolMatches = value.match(/\b[a-z][a-z0-9+.-]*:\/\//gi) ?? [];
   for (const protocol of protocolMatches) {
     if (!protocol.toLowerCase().startsWith("https://")) {
-      throw new Error(`${key} may only contain https:// links`);
+      throw fieldError(key, "допустимы только ссылки https://");
     }
   }
 
@@ -133,7 +160,7 @@ function validateSourceLinkText(value: string, key: string) {
         throw new Error("invalid protocol");
       }
     } catch {
-      throw new Error(`${key} contains an invalid URL`);
+      throw fieldError(key, "есть неверная ссылка");
     }
   }
 }
