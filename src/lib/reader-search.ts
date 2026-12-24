@@ -35,6 +35,9 @@ export function buildReaderSearchResults(
   const lawText: ReaderSearchResult[] = [];
   const editorial: ReaderSearchResult[] = [];
   const history: ReaderSearchResult[] = [];
+  for (const article of readerData.articleMaterials) {
+    pushEditorialResults(editorial, article, query);
+  }
   for (const fragment of readerData.fragments) {
     pushLawTextResult(lawText, fragment, query);
     pushEditorialResults(editorial, fragment, query);
@@ -73,7 +76,7 @@ function pushLawTextResult(
 
 function pushEditorialResults(
   results: ReaderSearchResult[],
-  fragment: ReaderFragment,
+  fragment: Pick<ReaderFragment, "blocks" | "id" | "stableId" | "title">,
   query: string,
 ) {
   for (const block of fragment.blocks) {

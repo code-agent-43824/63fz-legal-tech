@@ -123,6 +123,7 @@ function makeReaderData(): ReaderData {
         ],
       },
     ],
+    articleMaterials: [],
     changeSummary: {
       introduced: 0,
       unchanged: 0,

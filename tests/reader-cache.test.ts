@@ -202,6 +202,7 @@ function readerData(selectedVersionId: string): ReaderData {
     selectedVersionLabel: selectedVersionId,
     toc: [],
     fragments: [],
+    articleMaterials: [],
     changeSummary: {
       introduced: 0,
       unchanged: 0,

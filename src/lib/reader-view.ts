@@ -135,6 +135,7 @@ export function buildReaderView(readerData: ReaderData, query: ReaderQuery): Rea
     toc: readerData.toc,
     changeSummary: readerData.changeSummary,
     fragments,
+    articleMaterials: selectArticleMaterials(readerData, fragments, selectedStableId, query),
     searchResults: search.results,
     searchTotal: search.total,
     mode: query.mode,
@@ -148,6 +149,25 @@ export function buildReaderView(readerData: ReaderData, query: ReaderQuery): Rea
     isRequestedVersionMissing:
       !readerData.isDemo && query.version !== null && query.version !== readerData.selectedVersionId,
   };
+}
+
+/** Next to one part of an article, or in a list of changes, a text about the whole of it is noise. */
+function selectArticleMaterials(
+  readerData: ReaderData,
+  shownFragments: ReaderFragment[],
+  selectedStableId: string | null,
+  { filters, mode, selectedChangeId }: ReaderQuery,
+) {
+  if (selectedChangeId || hasNonArticleChangeFilters(filters)) {
+    return [];
+  }
+
+  const selectedPart = mode === "focus" ? selectedStableId : null;
+  return readerData.articleMaterials.filter(
+    ({ stableId }) =>
+      !selectedPart?.startsWith(`${stableId}.`) &&
+      shownFragments.some((fragment) => isSameOrDescendant(fragment, stableId)),
+  );
 }
 
 function findMissingNode(readerData: ReaderData, stableId: string): MissingNode | null {

@@ -443,6 +443,29 @@ test(
       assert.equal(exported.match(/Написано для редакции: ред\. от edition-before/g)?.length, 4);
       assert.doesNotMatch(exported, /ЧЕРНОВИК/);
 
+      // An article with parts is only a heading in the reader, yet people write about it as a whole.
+      const heading = after.fragments.find((item) => item.stableId === KEPT)!;
+      await prisma.lawFragment.create({
+        data: {
+          lawVersionId: after.id, parentId: heading.id, stableId: `${KEPT}.part_1`, anchor: `${KEPT}.part_1`,
+          type: "part", title: "Часть 1", text: "Норма без изменений.", order: 1001,
+        },
+      });
+      clearReaderDataMemoryCache();
+      const structured = await getReaderData(after.id);
+      assert.ok(!structured.fragments.some((fragment) => fragment.stableId === KEPT));
+      assert.deepEqual(
+        structured.articleMaterials.map(({ blocks, stableId }) => [
+          stableId,
+          blocks.map((block) => `${block.title}: ${block.text}`),
+        ]),
+        [[KEPT, plainBlocks(KEPT)]],
+      );
+      const structuredExport = buildMarkdownExport((await getMarkdownExportData())!);
+      assert.match(structuredExport, /О 63fz\.article_1\./);
+      assert.equal(structuredExport.match(/Норма без изменений\./g)?.length, 1, "the text is not repeated");
+      await prisma.lawFragment.deleteMany({ where: { stableId: `${KEPT}.part_1`, lawVersionId: after.id } });
+
       // The administration counts and opens them from the current edition too.
       const listed = (await getAdminFragments()).map((fragment) => [fragment.stableId, fragment.explanationCount]);
       assert.deepEqual(listed, [[KEPT, 2], [REWORDED, 2]]);

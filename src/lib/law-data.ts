@@ -74,6 +74,17 @@ export type ReaderFragment = {
   references: LawReference[];
 };
 
+/**
+ * Materials about an article as a whole. An article with parts is not a fragment the reader prints,
+ * only a heading, so what was written about it is carried separately.
+ */
+export type ReaderArticleMaterials = {
+  id: string;
+  stableId: string;
+  title: string;
+  blocks: ReaderCommentBlock[];
+};
+
 export type ReaderTocItem = {
   id: string;
   stableId: string;
@@ -104,6 +115,7 @@ export type ReaderData = {
   selectedVersionLabel: string | null;
   toc: ReaderTocItem[];
   fragments: ReaderFragment[];
+  articleMaterials: ReaderArticleMaterials[];
   changeSummary: {
     introduced: number;
     unchanged: number;
@@ -382,6 +394,11 @@ async function getReaderDataFromDatabase(
     now,
   );
 
+  const isCurrent = selectedVersion.id === currentVersion?.id;
+  const materialsOf = (fragment: ReaderDbFragment) =>
+    selectNormMaterials(materials, fragment, selectedVersion, { isCurrent, now });
+  const displayIds = new Set(displayFragments.map((fragment) => fragment.id));
+
   return {
     isDemo: law?.title.includes("DEMO DATA") ?? false,
     versions: versions.map((version) => ({
@@ -407,15 +424,21 @@ async function getReaderDataFromDatabase(
         currentFragment: currentFragmentsByStableId.get(fragment.stableId) ?? null,
         currentVersionId: currentVersion?.id ?? null,
         fragment,
-        materials: selectNormMaterials(materials, fragment, selectedVersion, {
-          isCurrent: selectedVersion.id === currentVersion?.id,
-          now,
-        }),
+        materials: materialsOf(fragment),
         changeHistory: changeHistoriesByStableId.get(fragment.stableId) ?? [],
         selectedVersionId: selectedVersion?.id ?? null,
         stableIdsById,
       }),
     ),
+    articleMaterials: fragments
+      .filter((fragment) => fragment.type === "article" && !displayIds.has(fragment.id))
+      .map((fragment) => ({
+        id: fragment.anchor,
+        stableId: fragment.stableId,
+        title: formatFragmentTitle(fragment.title, fragment.stableId),
+        blocks: buildCommentBlocks(materialsOf(fragment)),
+      }))
+      .filter((article) => article.blocks.length > 0),
     changeSummary: summarizeChanges(
       displayFragments,
       currentFragmentsByStableId,
@@ -492,6 +515,7 @@ function getDemoReaderData(): ReaderData {
         references: [],
       },
     ],
+    articleMaterials: [],
     changeSummary: {
       introduced: 0,
       unchanged: 0,

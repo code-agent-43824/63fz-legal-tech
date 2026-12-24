@@ -26,7 +26,7 @@ import {
   type FragmentLine,
 } from "@/lib/fragment-layout";
 import { findGapAfterVersion, findTransitionGap } from "@/lib/history-gaps";
-import type { ReaderFragment, ReaderTocItem, ReaderVersion } from "@/lib/law-data";
+import type { ReaderCommentBlock, ReaderFragment, ReaderTocItem, ReaderVersion } from "@/lib/law-data";
 import { formatLawReferenceLabel, type LawReference } from "@/lib/law-references";
 import type { ReaderSearchResult } from "@/lib/reader-search";
 import {
@@ -542,6 +542,9 @@ export function LawReader({ view }: { view: ReaderView }) {
               <div className="space-y-12">
                 {groups.map((group) => (
                   <ArticleSection
+                    blocks={
+                      view.articleMaterials.find((item) => item.stableId === group.key)?.blocks ?? []
+                    }
                     changeHref={getChangeHref}
                     group={group}
                     key={group.lines[0].fragment.id}
@@ -1052,7 +1055,15 @@ type FragmentProps = {
   selectedChangeId: string;
 };
 
-function ArticleSection({ group, ...props }: FragmentProps & { group: FragmentGroup }) {
+function ArticleSection({
+  blocks,
+  group,
+  ...props
+}: FragmentProps & {
+  /** What was written about the article as a whole. */
+  blocks: ReaderCommentBlock[];
+  group: FragmentGroup;
+}) {
   const { article, lines } = group;
   // The anchor of an article is its heading, unless the article is a fragment of its own.
   const headingId = lines.some((line) => line.fragment.id === article?.id) ? undefined : article?.id;
@@ -1069,6 +1080,7 @@ function ArticleSection({ group, ...props }: FragmentProps & { group: FragmentGr
             label={`Скопировать ссылку: ${article.title}`}
             permalink={props.permalink(article)}
           />
+          <Commentary blocks={blocks} />
         </div>
       ) : null}
       <div className="space-y-3">
@@ -1154,7 +1166,7 @@ function FragmentText({
           isOpen={openHistory}
           selectedChangeId={selectedChangeId}
         />
-        <Commentary fragment={fragment} />
+        <Commentary blocks={fragment.blocks} />
       </div>
     </div>
   );
@@ -1427,14 +1439,14 @@ function formatDifference(status: ReaderFragment["changeStatus"], notYetInForce:
   return null;
 }
 
-function Commentary({ fragment }: { fragment: ReaderFragment }) {
-  if (fragment.blocks.length === 0) {
+function Commentary({ blocks }: { blocks: ReaderCommentBlock[] }) {
+  if (blocks.length === 0) {
     return null;
   }
 
   return (
     <div className="mt-3 border-y border-neutral-950">
-      {fragment.blocks.map((block) => (
+      {blocks.map((block) => (
         <details className="border-t border-neutral-300 py-2.5 first:border-t-0" key={block.title} open>
           <summary className="cursor-pointer font-bold">{block.title}</summary>
           <p className="wrap-anywhere mt-1.5 whitespace-pre-wrap leading-[1.6]">{block.text}</p>

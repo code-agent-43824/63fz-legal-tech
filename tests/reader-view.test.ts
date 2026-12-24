@@ -89,6 +89,7 @@ function makeReaderData(): ReaderData {
         ],
       }),
     ],
+    articleMaterials: [],
     changeSummary: { introduced: 1, unchanged: 2, changed: 1, deleted: 0 },
   };
 }
@@ -147,6 +148,27 @@ test("parseReaderQuery takes the first value of a repeated parameter", () => {
 
   assert.equal(query.mode, "focus");
   assert.equal(query.node, "63fz.article_18");
+});
+
+// Found 2026-12-24: an article with parts is not a fragment, so what was written about it never showed.
+test("materials about a whole article go with every view that shows the whole article", () => {
+  const data = makeReaderData();
+  const part = data.fragments.find((fragment) => fragment.type === "part")!;
+  const stableId = part.stableId.split(".").slice(0, 2).join(".");
+  data.articleMaterials = [
+    { id: stableId, stableId, title: "Статья", blocks: [{ title: "Простыми словами", text: "О статье.", sourceLinks: [] }] },
+  ];
+  const shown = (params: Record<string, string>) =>
+    buildReaderView(data, parseReaderQuery(params)).articleMaterials.length;
+
+  assert.equal(shown({}), 1);
+  assert.equal(shown({ mode: "focus", node: stableId }), 1);
+  assert.equal(shown({ mode: "focus", node: part.stableId }), 0, "one part of the article");
+  assert.equal(shown({ mode: "focus", node: "63fz.article_999" }), 0, "another article");
+  assert.equal(shown({ change: "any" }), 0, "a list of changes");
+
+  const [hit] = buildReaderView(data, parseReaderQuery({ q: "о статье" })).searchResults;
+  assert.deepEqual([hit.kind, hit.stableId], ["editorial", stableId]);
 });
 
 test("feed mode sends every fragment", () => {
@@ -388,6 +410,7 @@ function makeWideReaderData(articleCount: number, partsPerArticle: number): Read
     selectedVersionLabel: "Редакция",
     toc,
     fragments,
+    articleMaterials: [],
     changeSummary: { introduced: 0, unchanged: 0, changed: 0, deleted: 0 },
   };
 }
@@ -580,6 +603,7 @@ test("pages break on the article prefix even with no article-level fragments", (
     selectedVersionLabel: "Редакция",
     toc,
     fragments,
+    articleMaterials: [],
     changeSummary: { introduced: 0, unchanged: 0, changed: 0, deleted: 0 },
   };
 

@@ -14,6 +14,7 @@ export type MarkdownExportFragment = {
   parentStableId: string | null;
   type: string;
   title: string;
+  /** Empty for an article that is there only for its materials: its text is in its parts. */
   text: string;
   plainExplanations: Array<{ text: string; authorName: string | null; origin?: string } & WrittenFor>;
   expertComments: Array<{ expertName: string; expertTitle: string | null; text: string; kind?: string; origin?: string } & WrittenFor>;
@@ -93,7 +94,11 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
   const now = new Date();
   const isCurrent = selectedVersion.id === law.currentVersionId;
   const materials = await loadPublicMaterials(law.id);
-  const displayFragments = removeAggregateArticleFragments(fragments);
+  const materialsOf = (fragment: DbFragment) =>
+    selectNormMaterials(materials, fragment, selectedVersion, { isCurrent, now });
+  const displayFragments = selectExportFragments(fragments, (fragment) =>
+    Object.values(materialsOf(fragment)).some((items) => items.length > 0),
+  );
   const displayStableIds = displayFragments.map((fragment) => fragment.stableId);
   const changeExplanations = await prisma.fragmentChangeExplanation.findMany({
     where: {
@@ -151,8 +156,8 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
       parentStableId: fragment.parentId ? (stableIdsById.get(fragment.parentId) ?? null) : null,
       type: fragment.type,
       title: formatFragmentTitle(fragment.title, fragment.stableId),
-      text: fragment.text,
-      ...selectNormMaterials(materials, fragment, selectedVersion, { isCurrent, now }),
+      text: fragment.isGrouping ? "" : fragment.text,
+      ...materialsOf(fragment),
       changeExplanations: changeExplanationsByStableId.get(fragment.stableId) ?? [],
     })),
   };
@@ -195,10 +200,12 @@ function appendFragment(lines: string[], fragment: MarkdownExportFragment) {
     lines.push(`- parentStableId: \`${escapeBackticks(fragment.parentStableId)}\``);
   }
   lines.push(`- Тип: ${escapeMarkdownInline(formatType(fragment.type))}`);
-  lines.push("");
-  lines.push("### Официальный текст");
-  lines.push("");
-  lines.push(formatParagraph(fragment.text));
+  if (fragment.text) {
+    lines.push("");
+    lines.push("### Официальный текст");
+    lines.push("");
+    lines.push(formatParagraph(fragment.text));
+  }
 
   if (fragment.plainExplanations.length > 0) {
     lines.push("");
@@ -296,17 +303,20 @@ function appendOptionalNestedLine(lines: string[], label: string, value: string 
   lines.push(`  ${label}: ${formatParagraph(text)}`);
 }
 
-function removeAggregateArticleFragments(fragments: DbFragment[]) {
+/** An article that only groups its parts is exported when something was written about the whole of it. */
+function selectExportFragments(
+  fragments: DbFragment[],
+  hasMaterials: (fragment: DbFragment) => boolean,
+) {
   const parentIds = new Set(fragments.map((fragment) => fragment.parentId).filter(Boolean));
-  return fragments.filter((fragment) => {
-    if (!fragment.text.trim()) {
-      return false;
-    }
-
-    return fragment.type !== "article" || !parentIds.has(fragment.id);
-  });
+  return fragments
+    .filter((fragment) => fragment.text.trim())
+    .map((fragment) => ({
+      ...fragment,
+      isGrouping: fragment.type === "article" && parentIds.has(fragment.id),
+    }))
+    .filter((fragment) => !fragment.isGrouping || hasMaterials(fragment));
 }
-
 
 function formatDate(date: Date | null) {
   if (!date) {
