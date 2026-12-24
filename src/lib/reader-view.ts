@@ -12,6 +12,7 @@
 import { withBasePath } from "@/lib/base-path";
 import type { ReaderData, ReaderFragment, ReaderTocItem } from "@/lib/law-data";
 import { buildReaderSearchResults, type ReaderSearchResult } from "@/lib/reader-search";
+import { resolveRenamedChange, resolveRenamedNorm } from "@/lib/renamed-norms";
 
 export type ReaderViewMode = "feed" | "focus";
 
@@ -107,7 +108,8 @@ export function parseReaderQuery(params: RawSearchParams): ReaderQuery {
   };
 }
 
-export function buildReaderView(readerData: ReaderData, query: ReaderQuery): ReaderView {
+export function buildReaderView(readerData: ReaderData, request: ReaderQuery): ReaderView {
+  const query = followRenamedNorms(readerData, request);
   // Search deliberately runs over the whole snapshot, not the narrowed view: a reader searching
   // while focused on one article still expects hits from the rest of the law.
   const search = buildReaderSearchResults(readerData, query.search);
@@ -148,6 +150,17 @@ export function buildReaderView(readerData: ReaderData, query: ReaderQuery): Rea
       query.mode === "focus" && query.node ? findMissingNode(readerData, query.node) : null,
     isRequestedVersionMissing:
       !readerData.isDemo && query.version !== null && query.version !== readerData.selectedVersionId,
+  };
+}
+
+function followRenamedNorms(readerData: ReaderData, query: ReaderQuery): ReaderQuery {
+  const exists = (stableId: string) => readerData.toc.some((item) => item.stableId === stableId);
+  return {
+    ...query,
+    node: query.node && resolveRenamedNorm(query.node, exists),
+    page:
+      typeof query.page === "object" ? { of: resolveRenamedNorm(query.page.of, exists) } : query.page,
+    selectedChangeId: resolveRenamedChange(query.selectedChangeId, exists),
   };
 }
 
@@ -542,10 +555,12 @@ export function resolveAnchorPageTarget(
   toc: ReaderTocItem[],
   currentPage: string | null,
 ): { anchor: string; stableId: string } | null {
-  const anchor = decodeHash(hash);
-  if (!anchor) {
+  const requested = decodeHash(hash);
+  if (!requested) {
     return null;
   }
+
+  const anchor = resolveRenamedNorm(requested, (id) => toc.some((entry) => entry.id === id));
 
   const item = toc.find((entry) => entry.id === anchor);
   if (!item || currentPage === `of:${item.stableId}`) {

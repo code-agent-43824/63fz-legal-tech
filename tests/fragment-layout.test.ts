@@ -92,6 +92,29 @@ test("an article is one group with its points nested under their part", () => {
   );
 });
 
+test("a subpoint stands one step deeper than its point", () => {
+  const point = "63fz.article_5.part_1.point_1";
+  const subpoint = node(`${point}.point_ru1`, point, `${ARTICLE}, часть 1, пункт 1, подпункт «а»`, "point");
+  const fragment = { ...fragments(point)[0], ...subpoint };
+  const [inPart] = groupByArticle([...fragments("63fz.article_5.part_1", point), fragment], new Map([...TOC_MAP, [subpoint.stableId, subpoint]]));
+  const [alone] = groupByArticle([fragment], new Map([...TOC_MAP, [subpoint.stableId, subpoint]]));
+
+  assert.deepEqual(inPart.lines.map((line) => line.level), [0, 1, 2]);
+  assert.equal(alone.lines[0].place, "Часть 1, пункт 1, подпункт «а»");
+});
+
+test("the note names the amending law, and a renumbered norm is not called new", () => {
+  const entry = { status: "introduced", versionLabel: "Ред. от 04.08.2023" } as ReaderFragment["changeHistory"][number];
+  assert.equal(
+    historySummary([{ ...entry, amendingLaws: ["04.08.2023 N 457-ФЗ"], movedWith: null }]),
+    "(введено: ред. от 04.08.2023, 457-ФЗ)",
+  );
+  assert.equal(
+    historySummary([{ ...entry, amendingLaws: [], movedWith: "Статья 10, пункт 1" }]),
+    "(перенумеровано: ред. от 04.08.2023)",
+  );
+});
+
 test("a point shown without its part names its place once", () => {
   const [group] = groupByArticle(
     fragments("63fz.article_5.part_1.point_1", "63fz.article_5.part_1.point_2"),
@@ -111,7 +134,7 @@ test("neighbouring articles follow the order of the law", () => {
 
 test("the history note names the newest change", () => {
   const entry = (status: string, versionLabel: string) =>
-    ({ status, versionLabel }) as ReaderFragment["changeHistory"][number];
+    ({ amendingLaws: [] as string[], movedWith: null, status, versionLabel }) as ReaderFragment["changeHistory"][number];
   const introduced = entry("introduced", "Ред. от 30.12.2015");
   const changed = entry("changed", "Ред. от 27.12.2019");
 

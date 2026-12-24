@@ -5,6 +5,7 @@ import {
   lawVersionOrderByAscending,
   lawVersionOrderByDescending,
 } from "@/lib/law-version-order";
+import { fragmentPlace, lowerFirst, splitArticleTitle, splitFragmentNumber } from "@/lib/fragment-layout";
 import { PUBLIC_LAW_SLUG, PUBLIC_VERSION_STATUSES } from "@/lib/law-scope";
 import { PUBLIC_READER_STATUSES } from "@/lib/publication-policy";
 import { prisma } from "@/lib/prisma";
@@ -42,6 +43,10 @@ export type ReaderChangeHistoryEntry = {
   versionId: string;
   versionLabel: string;
   previousVersionLabel: string | null;
+  /** As the source prints them: "04.08.2023 N 457-ФЗ". Empty when it names none. */
+  amendingLaws: string[];
+  /** Where the same words stood before this change, or stand after it, under another number. */
+  movedWith: string | null;
   beforeSnippet: string | null;
   afterSnippet: string | null;
   beforeSegments: DiffSegment[];
@@ -145,6 +150,7 @@ type ReaderDbChangeExplanation = {
 };
 
 type ReaderHistoryFragment = {
+  amendedBy: string[];
   stableId: string;
   text: string;
   title: string | null;
@@ -367,9 +373,9 @@ async function getReaderDataFromDatabase(
         id: true,
         title: true,
         fragments: {
-          where: { stableId: { in: displayStableIds } },
           orderBy: { order: "asc" },
           select: {
+            amendedBy: true,
             stableId: true,
             text: true,
             title: true,
@@ -391,6 +397,7 @@ async function getReaderDataFromDatabase(
   const changeHistoriesByStableId = buildChangeHistoriesByStableId(
     historyVersions,
     changeExplanations,
+    displayStableIds,
     now,
   );
 
@@ -569,6 +576,7 @@ function buildChangeHistoriesByStableId(
     title: string;
   }>,
   changeExplanations: ReaderDbChangeExplanation[],
+  displayStableIds: string[],
   now: Date,
 ) {
   const histories = new Map<string, ReaderChangeHistoryEntry[]>();
@@ -592,12 +600,9 @@ function buildChangeHistoriesByStableId(
     const fragmentsByStableId = new Map(
       version.fragments.map((fragment) => [fragment.stableId, fragment]),
     );
-    const stableIds = new Set([
-      ...previousFragmentsByStableId.keys(),
-      ...fragmentsByStableId.keys(),
-    ]);
+    const moves = findRenumberedNorms(previousFragmentsByStableId, fragmentsByStableId);
 
-    for (const stableId of stableIds) {
+    for (const stableId of displayStableIds) {
       const previousFragment = previousFragmentsByStableId.get(stableId) ?? null;
       const fragment = fragmentsByStableId.get(stableId) ?? null;
       const changeType = getTransitionChangeType(previousFragment, fragment);
@@ -627,6 +632,8 @@ function buildChangeHistoriesByStableId(
         versionId: version.id,
         versionLabel,
         previousVersionLabel,
+        amendingLaws: findAmendingLaws(stableId, previousFragmentsByStableId, fragmentsByStableId),
+        movedWith: moves.get(stableId) ?? null,
         beforeSnippet: snippets.before,
         afterSnippet: snippets.after,
         beforeSegments: snippets.beforeSegments,
@@ -644,6 +651,68 @@ function buildChangeHistoriesByStableId(
   }
 
   return histories;
+}
+
+/**
+ * The laws the source names on the new wording and did not name on the old one. A norm that came
+ * together with its whole article or part usually has no note of its own: the note is on the heading.
+ */
+export function findAmendingLaws(
+  stableId: string,
+  previous: Map<string, Pick<ReaderHistoryFragment, "amendedBy">>,
+  next: Map<string, Pick<ReaderHistoryFragment, "amendedBy">>,
+): string[] {
+  const known = previous.get(stableId);
+  const laws = (next.get(stableId)?.amendedBy ?? []).filter((law) => !known?.amendedBy.includes(law));
+  if (laws.length > 0 || known || !next.has(stableId)) {
+    return laws;
+  }
+
+  const parent = stableId.slice(0, stableId.lastIndexOf("."));
+  return next.has(parent) && !previous.has(parent) ? findAmendingLaws(parent, previous, next) : [];
+}
+
+/** `Статья 10, пункт 1`, without the name of the article. */
+function describeNorm(
+  stableId: string,
+  title: string | null,
+  edition: Map<string, Pick<ReaderHistoryFragment, "title">>,
+) {
+  const article = edition.get(stableId.split(".").slice(0, 2).join("."))?.title;
+  const { number } = splitArticleTitle(article ?? "");
+  return article && title && number && title !== article
+    ? `Статья ${number}, ${lowerFirst(fragmentPlace(title, article))}`
+    : (title ?? stableId);
+}
+
+/** Norms that left one address and appeared at another with the same words, each way round. */
+export function findRenumberedNorms(
+  previous: Map<string, Pick<ReaderHistoryFragment, "text" | "title">>,
+  next: Map<string, Pick<ReaderHistoryFragment, "text" | "title">>,
+) {
+  const onlyIn = (
+    from: Map<string, Pick<ReaderHistoryFragment, "text" | "title">>,
+    other: Map<string, unknown>,
+  ) => {
+    const byText = new Map<string, Array<{ stableId: string; title: string }>>();
+    for (const [stableId, { text, title }] of from) {
+      if (other.has(stableId)) continue;
+      // The number at the start is what changes: "1) …" may become "2) …".
+      const words = normalizeForComparison(splitFragmentNumber(text).body);
+      byText.set(words, [...(byText.get(words) ?? []), { stableId, title: describeNorm(stableId, title, from) }]);
+    }
+    return byText;
+  };
+  const removed = onlyIn(previous, next);
+  const moves = new Map<string, string>();
+  for (const [words, added] of onlyIn(next, previous)) {
+    const gone = removed.get(words);
+    // Two norms with the same words ("утратил силу") say nothing about which became which.
+    if (!words || added.length !== 1 || gone?.length !== 1) continue;
+    moves.set(added[0].stableId, gone[0].title);
+    moves.set(gone[0].stableId, added[0].title);
+  }
+  return moves;
 }
 
 export function encodeChangeId({

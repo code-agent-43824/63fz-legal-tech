@@ -105,6 +105,8 @@ function makeReaderData(): ReaderData {
             versionId: "current",
             versionLabel: "Текущая редакция",
             previousVersionLabel: "Старая редакция",
+            amendingLaws: [],
+            movedWith: null,
             beforeSnippet: null,
             afterSnippet: "нотариальная доверенность",
             beforeSegments: [],

@@ -17,7 +17,7 @@ import {
   findNeighbourArticles,
   fragmentPlace,
   groupByArticle,
-  HISTORY_STATUS_LABELS,
+  historyLabel,
   historySummary,
   lowerFirst,
   splitArticleTitle,
@@ -169,13 +169,22 @@ export function LawReader({ view }: { view: ReaderView }) {
   // A link that carries only `#anchor` (every link shared before the feed was paged) lands on the
   // first page, where most fragments are not. Ask the server for the page that holds the anchor.
   useEffect(() => {
-    if (mode !== "feed" || !view.pagination || view.pagination.showingAll) {
+    const target = resolveAnchorPageTarget(window.location.hash, view.toc, searchParams.get("page"));
+    if (!target) {
       return;
     }
 
-    const hash = window.location.hash;
-    const target = resolveAnchorPageTarget(hash, view.toc, searchParams.get("page"));
-    if (!target || document.getElementById(target.anchor)) {
+    const hash = `#${target.anchor}`;
+    const element = document.getElementById(target.anchor);
+    if (element) {
+      // The browser has already scrolled to an anchor it could find, but not to a renamed one.
+      if (window.location.hash !== hash) {
+        window.history.replaceState(null, "", hash);
+        element.scrollIntoView();
+      }
+      return;
+    }
+    if (mode !== "feed" || !view.pagination || view.pagination.showingAll) {
       return;
     }
 
@@ -1134,7 +1143,7 @@ function FragmentText({
 
   return (
     <div
-      className={`group scroll-mt-20 ${level === 0 ? "" : number ? "pl-4 lg:pl-6" : "pl-8 lg:pl-10"}`}
+      className={`group scroll-mt-20 ${level === 0 ? "" : level > 1 ? "pl-8 lg:pl-12" : number ? "pl-4 lg:pl-6" : "pl-8 lg:pl-10"}`}
       data-stable-id={fragment.stableId}
       id={fragment.id}
     >
@@ -1263,11 +1272,23 @@ function ChangeHistory({
             key={entry.changeId}
           >
             <p className="wrap-anywhere">
-              <strong>{HISTORY_STATUS_LABELS[entry.status]}:</strong> {lowerFirst(entry.versionLabel)}{" "}
+              <strong>{historyLabel(entry)}:</strong> {lowerFirst(entry.versionLabel)}{" "}
               <a className={LINK_CLASS} href={changeHref(entry)}>
                 Ссылка
               </a>
             </p>
+            {entry.amendingLaws.length > 0 ? (
+              <p className="wrap-anywhere">
+                {entry.amendingLaws.length === 1 ? "Федеральный закон" : "Федеральные законы"}{" "}
+                {entry.amendingLaws.map((law) => `от ${law}`).join(", ")}
+              </p>
+            ) : null}
+            {entry.movedWith ? (
+              <p className="wrap-anywhere">
+                Текст не изменился, изменился номер.{" "}
+                {entry.status === "introduced" ? "Раньше" : "Теперь"}: {lowerFirst(entry.movedWith)}
+              </p>
+            ) : null}
             {entry.previousVersionLabel ? (
               <p className="wrap-anywhere text-neutral-700">
                 Предыдущая: {lowerFirst(entry.previousVersionLabel)}

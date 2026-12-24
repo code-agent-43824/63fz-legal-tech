@@ -126,6 +126,8 @@ model LawFragment {
   text         String
   order        Int
   anchor       String
+  /// Laws the source names as having changed this fragment, as "04.08.2023 N 457-ФЗ".
+  amendedBy    String[]     @default([])
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
 

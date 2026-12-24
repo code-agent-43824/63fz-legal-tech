@@ -42,6 +42,8 @@ type ParsedBlock = {
   title: string;
   text: string;
   order: number;
+  /** Laws the source names in its "(в ред. …)" notes on this fragment, as "04.08.2023 N 457-ФЗ". */
+  amendedBy: string[];
 };
 
 type ParsedLaw = {
@@ -53,9 +55,45 @@ type ParsedLaw = {
   effectiveDate: string;
   /** Source editorial notes left out of the law text (see isSourceNote). */
   sourceNotesSkipped: number;
+  corrections: SourceCorrection[];
   /** Source elements with text that the parser does not know how to place; each is a warning. */
   unexpectedElements: string[];
 };
+
+type SourceCorrection = {
+  /** Where the misprinted point stands. */
+  parent: string;
+  sourceStart: string;
+  correctStart: string;
+  correctMarker: string;
+  basis: string;
+};
+
+/**
+ * Misprints of the source that would give a norm a wrong address, corrected one by one by the
+ * owner's decision of 2026-12-24. Each must have a basis outside the source's own markup. The import
+ * report lists the ones it applied, and the stored source hash is taken before them.
+ */
+const SOURCE_CORRECTIONS: SourceCorrection[] = [
+  {
+    parent: "63fz.article_13.part_2",
+    sourceStart: "б) отказать заявителю в создании сертификата",
+    correctStart: "6) отказать заявителю в создании сертификата",
+    correctMarker: "6)",
+    basis: "a Cyrillic letter for the digit: it stands right after point 5 and is the only letter in the list",
+  },
+  {
+    parent: "63fz.article_18.part_2",
+    sourceStart: "б) номер свидетельства о постановке на учет",
+    correctStart: "6) номер свидетельства о постановке на учет",
+    correctMarker: "6)",
+    basis:
+      "a Cyrillic letter for the digit: it stands between points 5 and 7, and the source prints 6) itself from the edition of 28.12.2024 on, which no law changed",
+  },
+];
+
+/** "а)", "б)" — a subpoint. */
+const LETTERED_MARKER = /^[а-я]\)$/;
 
 type ImportReport = {
   sourceName: string;
@@ -72,6 +110,7 @@ type ImportReport = {
   reconstructionSha256: string;
   reconstructionMatchesFullText: boolean;
   sourceNotesSkipped: number;
+  corrections: SourceCorrection[];
   warnings: string[];
   comparison: {
     added: number;
@@ -98,7 +137,7 @@ async function main() {
     revisionDate: options.revisionDate,
   });
   const htmlSha256 = sha256(html);
-  const textSha256 = sha256(parsed.fullText);
+  const textSha256 = hashSourceText(parsed);
   const reconstructedFullText = reconstructFullTextFromDetailedFragments(parsed);
   const reconstructionSha256 = sha256(reconstructedFullText);
   const warnings = validateParsedLaw(parsed);
@@ -120,6 +159,7 @@ async function main() {
     reconstructionSha256,
     reconstructionMatchesFullText: reconstructedFullText === parsed.fullText,
     sourceNotesSkipped: parsed.sourceNotesSkipped,
+    corrections: parsed.corrections,
     warnings,
     comparison,
   };
@@ -306,10 +346,12 @@ export function parseLawHtml(
   const detailedFragments: ParsedBlock[] = [];
   let currentArticle: ParsedBlock | null = null;
   let currentPart: ParsedBlock | null = null;
+  let currentPoint: ParsedBlock | null = null;
   let paragraphIndex = 0;
   let articleChildIndex = 0;
   let sourceNotesSkipped = 0;
   const unexpectedElements: string[] = [];
+  const corrections: SourceCorrection[] = [];
 
   for (const node of content.childNodes) {
     if (!(node instanceof HTMLElement)) {
@@ -317,8 +359,8 @@ export function parseLawHtml(
     }
 
     const tagName = node.rawTagName.toLowerCase();
-    const text = cleanElementText(node);
-    if (!text) {
+    const sourceText = cleanElementText(node);
+    if (!sourceText) {
       continue;
     }
 
@@ -327,11 +369,26 @@ export function parseLawHtml(
       continue;
     }
 
+    const correction = SOURCE_CORRECTIONS.find(
+      (item) =>
+        item.parent === (currentPart?.stableId ?? currentArticle?.stableId) &&
+        sourceText.startsWith(item.sourceStart),
+    );
+    const text = correction
+      ? correction.correctStart + sourceText.slice(correction.sourceStart.length)
+      : sourceText;
+    if (correction) {
+      corrections.push(correction);
+    }
+
+    const amendedBy = readAmendingLaws(node);
+
     if (tagName === "h3" && /^Статья\s+\d+(?:\.\d+)?\./.test(text)) {
-      currentArticle = createArticleBlock(text, articles.length + 1);
+      currentArticle = createArticleBlock(text, articles.length + 1, amendedBy);
       articles.push(currentArticle);
       detailedFragments.push(currentArticle);
       currentPart = null;
+      currentPoint = null;
       paragraphIndex = 0;
       articleChildIndex = 0;
       continue;
@@ -354,32 +411,42 @@ export function parseLawHtml(
     currentArticle.text = appendParagraph(currentArticle.text, text);
     articleChildIndex += 1;
 
-    const marker = extractMarker(node);
+    const marker: Marker | null = correction
+      ? { type: "point", value: correction.correctMarker }
+      : readMarker(node, text);
     const childOrder = currentArticle.order + articleChildIndex;
-    if (node.classNames.includes("dt-m1") && marker) {
+    if (marker?.type === "part") {
       currentPart = createChildBlock({
         article: currentArticle,
-        marker,
+        amendedBy,
+        marker: marker.value,
         text,
         type: "part",
         order: childOrder,
       });
+      currentPoint = null;
       detailedFragments.push(currentPart);
       continue;
     }
 
-    if (node.classNames.includes("dt-m2") && marker) {
-      detailedFragments.push(
-        createChildBlock({
-          article: currentArticle,
-          marker,
-          text,
-          type: "point",
-          order: childOrder,
-          parentStableId: currentPart?.stableId ?? currentArticle.stableId,
-          parentTitle: currentPart?.title,
-        }),
-      );
+    if (marker?.type === "point") {
+      // "а)" belongs to the numbered point it follows, never to the part itself.
+      const isSubpoint = LETTERED_MARKER.test(marker.value);
+      const parent: ParsedBlock | null = isSubpoint ? (currentPoint ?? currentPart) : currentPart;
+      const point = createChildBlock({
+        article: currentArticle,
+        amendedBy,
+        marker: marker.value,
+        text,
+        type: "point",
+        order: childOrder,
+        parentStableId: parent?.stableId ?? currentArticle.stableId,
+        parentTitle: parent?.title,
+      });
+      if (!isSubpoint) {
+        currentPoint = point;
+      }
+      detailedFragments.push(point);
       continue;
     }
 
@@ -387,6 +454,7 @@ export function parseLawHtml(
     detailedFragments.push(
       createChildBlock({
         article: currentArticle,
+        amendedBy,
         marker: `${paragraphIndex}`,
         text,
         type: "paragraph",
@@ -406,6 +474,7 @@ export function parseLawHtml(
     title: LAW_TITLE,
     text: preambleText,
     order: 0,
+    amendedBy: [],
   };
 
   const fullText = [preambleText, ...articles.map((article) => `${article.title}\n${article.text}`)]
@@ -417,6 +486,7 @@ export function parseLawHtml(
     articles,
     fragments: [preamble, ...detailedFragments],
     fullText,
+    corrections,
     revisionDate: metadata.revisionDate,
     effectiveDate: metadata.effectiveDate,
     sourceNotesSkipped,
@@ -439,7 +509,7 @@ function isSourceNote(element: HTMLElement) {
   );
 }
 
-function createArticleBlock(title: string, articleIndex: number): ParsedBlock {
+function createArticleBlock(title: string, articleIndex: number, amendedBy: string[]): ParsedBlock {
   const match = title.match(/^Статья\s+(\d+(?:\.\d+)?)\.\s*(.+)$/);
   if (!match) {
     throw new Error(`Unexpected article heading: ${title}`);
@@ -454,10 +524,12 @@ function createArticleBlock(title: string, articleIndex: number): ParsedBlock {
     title,
     text: "",
     order: articleIndex * 1000,
+    amendedBy,
   };
 }
 
 function createChildBlock({
+  amendedBy,
   article,
   marker,
   text,
@@ -466,6 +538,7 @@ function createChildBlock({
   parentStableId,
   parentTitle,
 }: {
+  amendedBy: string[];
   article: ParsedBlock;
   marker: string;
   text: string;
@@ -487,6 +560,7 @@ function createChildBlock({
     title,
     text,
     order,
+    amendedBy,
   };
 }
 
@@ -496,7 +570,9 @@ function formatChildTitle(parentTitle: string, type: FragmentType, marker: strin
   }
 
   if (type === "point") {
-    return `${parentTitle}, пункт ${trimMarker(marker)}`;
+    return LETTERED_MARKER.test(marker)
+      ? `${parentTitle}, подпункт «${trimMarker(marker)}»`
+      : `${parentTitle}, пункт ${trimMarker(marker)}`;
   }
 
   return `${parentTitle}, абзац ${trimMarker(marker)}`;
@@ -518,8 +594,24 @@ function slugifyMarker(marker: string) {
     .replace(/^_+|_+$/g, "");
 }
 
-function extractMarker(element: HTMLElement) {
-  return normalizeText(element.querySelector(".dt-m")?.innerText ?? "");
+type Marker = { type: "part" | "point"; value: string };
+
+/**
+ * The number of a part or a point. Kontur normally sets it apart (`.dt-m` inside `dt-m1`/`dt-m2`),
+ * but amendments of 2025 arrived as bare paragraphs with the number typed into the text: part 6 of
+ * article 8 and subpoint "д" of article 18 were read as unnumbered paragraphs until 2026-12-24.
+ */
+function readMarker(element: HTMLElement, text: string): Marker | null {
+  const marked = normalizeText(element.querySelector(".dt-m")?.innerText ?? "");
+  if (marked) {
+    if (element.classNames.includes("dt-m1")) return { type: "part", value: marked };
+    if (element.classNames.includes("dt-m2")) return { type: "point", value: marked };
+    return null;
+  }
+
+  const typed = /^(?:(\d+(?:\.\d+)*\.)|(\d+(?:\.\d+)*\)|[а-я]\)))\s/.exec(text);
+  if (!typed) return null;
+  return typed[1] ? { type: "part", value: typed[1] } : { type: "point", value: typed[2] };
 }
 
 function cleanElementText(element: HTMLElement) {
@@ -539,6 +631,19 @@ function cleanElementText(element: HTMLElement) {
   }
 
   return normalizeText(clone.text);
+}
+
+/** The notes are not law text, but they say which law made the change: kept beside the text. */
+function readAmendingLaws(element: HTMLElement) {
+  const notes = element
+    .querySelectorAll(".dt-r, .dt-rc")
+    .map((note) => normalizeText(note.innerText))
+    .join(" ");
+  return [
+    ...new Set(
+      [...notes.matchAll(/от (\d{2}\.\d{2}\.\d{4}) N (\d+-ФЗ)/g)].map(([, date, number]) => `${date} N ${number}`),
+    ),
+  ];
 }
 
 function normalizeText(text: string) {
@@ -561,51 +666,22 @@ function appendParagraph(text: string, paragraph: string) {
 
 export function validateParsedLaw(parsed: ParsedLaw) {
   const warnings: string[] = [];
-  const expectedArticles = [
-    "1",
-    "2",
-    "3",
-    "4",
-    "5",
-    "6",
-    "7",
-    "8",
-    "9",
-    "10",
-    "11",
-    "12",
-    "13",
-    "14",
-    "15",
-    "16",
-    "16.1",
-    "17",
-    "17.1",
-    "17.2",
-    "17.3",
-    "17.4",
-    "17.5",
-    "17.6",
-    "18",
-    "18.1",
-    "18.2",
-    "19",
-    "20",
-  ];
-  const actualArticles = parsed.articles.map((article) => article.number ?? "");
-
-  const expectedHistoricalSequence = expectedArticles.filter((article) =>
-    actualArticles.includes(article),
+  // Articles may be inserted later ("13.1", "14.1"), so only the order and the original twenty are
+  // fixed; what is new or gone shows in the report's comparison with the current edition.
+  const numbers = parsed.articles.map((article) => article.number ?? "");
+  const isAscending = numbers.every(
+    (number, index) => index === 0 || compareNumbers(numbers[index - 1], number) < 0,
   );
-  const requiredBaseArticles = expectedArticles.filter((article) => !article.includes("."));
-  if (
-    actualArticles.join(",") !== expectedHistoricalSequence.join(",") ||
-    requiredBaseArticles.some((article) => !actualArticles.includes(article))
-  ) {
+  const missing = Array.from({ length: 20 }, (_, index) => `${index + 1}`).filter(
+    (number) => !numbers.includes(number),
+  );
+  if (!isAscending || missing.length > 0) {
     warnings.push(
-      `Unexpected article sequence: expected a historical subset of ${expectedArticles.join(", ")}, got ${actualArticles.join(", ")}`,
+      `Unexpected article sequence: ${numbers.join(", ")}${missing.length > 0 ? `; missing ${missing.join(", ")}` : ""}`,
     );
   }
+  warnings.push(...findNumberingBreaks(parsed.fragments));
+  warnings.push(...findBrokenSelfReferences(parsed));
 
   for (const element of parsed.unexpectedElements) {
     warnings.push(`Source element not imported: ${element}`);
@@ -646,6 +722,76 @@ export function validateParsedLaw(parsed: ParsedLaw) {
   }
 
   return warnings;
+}
+
+function compareNumbers(left: string, right: string) {
+  const [leftParts, rightParts] = [left, right].map((value) => value.split(".").map(Number));
+  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
+    const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+/**
+ * Numbers of the parts and points under one parent rise without gaps: a repealed point stays in the
+ * text as "утратил силу". A break means a misprint or a paragraph read as something else. Both
+ * misprints now in SOURCE_CORRECTIONS and both unread numbers of 2025 would have shown up here.
+ */
+export function findNumberingBreaks(fragments: ParsedBlock[]) {
+  const breaks: string[] = [];
+  const previousByList = new Map<string, string>();
+  for (const { number, parentStableId, stableId, type } of fragments) {
+    if ((type !== "part" && type !== "point") || !number) continue;
+    // A repealed run is one paragraph: "7.1-8.".
+    const [first, last = first] = trimMarker(number).split("-");
+    const list = `${parentStableId} ${type}`;
+    const previous = previousByList.get(list);
+    previousByList.set(list, last);
+    if (!isNextNumber(previous, first)) {
+      breaks.push(`Numbering break at ${stableId}: ${first} after ${previous ?? "the start"}.`);
+    }
+  }
+  return breaks;
+}
+
+/** The part 15.6.2 speaks of came into force half a year after the part that speaks of it. */
+const KNOWN_BROKEN_REFERENCES = ["2020-07-01 63fz.article_15.part_6_2 -> 63fz.article_16.part_3_1.point_2"];
+
+/**
+ * "пунктом 2 части 3.1 статьи 16 настоящего Федерального закона" must lead to a fragment: the law's
+ * own references check the addresses without trusting the source's markup.
+ */
+export function findBrokenSelfReferences({ effectiveDate, fragments }: Pick<ParsedLaw, "effectiveDate" | "fragments">) {
+  const stableIds = new Set(fragments.map((fragment) => fragment.stableId));
+  const slug = (number: string) => number.replace(/\./g, "_");
+  return fragments
+    .filter((fragment) => fragment.type !== "article")
+    .flatMap((fragment) =>
+      [
+        ...fragment.text.matchAll(
+          /(?:пункт[а-я]*\s+(\d+(?:\.\d+)?)\s+)?част[а-я]+\s+(\d+(?:\.\d+)?)\s+стать[а-я]+\s+(\d+(?:\.\d+)?)\s+настоящего\s+Федерального\s+закона/g,
+        ),
+      ].map(([, point, part, article]) => ({
+        from: fragment.stableId,
+        to: `63fz.article_${slug(article)}.part_${slug(part)}${point ? `.point_${slug(point)}` : ""}`,
+      })),
+    )
+    .filter(({ from, to }) => !stableIds.has(to) && !KNOWN_BROKEN_REFERENCES.includes(`${effectiveDate} ${from} -> ${to}`))
+    .map(({ from, to }) => `Reference without a target: ${from} speaks of ${to}.`);
+}
+
+function isNextNumber(previous: string | undefined, next: string) {
+  if (/^[а-я]$/.test(next)) {
+    // "ё", "й" and the like are skipped in some lists, so only the order of letters is checked.
+    return previous === undefined ? next === "а" : /^[а-я]$/.test(previous) && previous < next;
+  }
+  if (previous === undefined) return next === "1";
+  return (
+    /^[\d.]+$/.test(previous) &&
+    compareNumbers(previous, next) < 0 &&
+    Number(next.split(".")[0]) - Number(previous.split(".")[0]) <= 1
+  );
 }
 
 export function reconstructFullTextFromDetailedFragments(parsed: ParsedLaw) {
@@ -705,6 +851,7 @@ function formatReport(report: ImportReport, writeMode: boolean) {
 - Detailed reconstruction SHA-256: ${report.reconstructionSha256}
 - Detailed reconstruction matches normalized text: ${report.reconstructionMatchesFullText ? "yes" : "no"}
 - Source editorial notes left out of the law text: ${report.sourceNotesSkipped}
+- Source misprints corrected: ${formatCorrections(report.corrections)}
 - Fragment count: ${report.fragmentCount}
 - Article count: ${report.articleCount}
 - Type counts: ${formatTypeCounts(report.typeCounts)}
@@ -715,6 +862,14 @@ Warnings:
 
 ${warningLines}
 `;
+}
+
+function formatCorrections(corrections: SourceCorrection[]) {
+  return corrections.length === 0
+    ? "none"
+    : corrections
+        .map((item) => `${item.parent}.point_${slugifyMarker(item.correctMarker)} "${item.sourceStart}" -> "${item.correctStart}" (${item.basis})`)
+        .join("; ");
 }
 
 function formatTypeCounts(typeCounts: Record<FragmentType, number>) {
@@ -930,6 +1085,7 @@ export async function writeParsedLaw(
             title: article.title,
             text: article.text,
             order: article.order,
+            amendedBy: article.amendedBy,
             anchor: article.stableId,
           },
           create: {
@@ -941,6 +1097,7 @@ export async function writeParsedLaw(
             title: article.title,
             text: article.text,
             order: article.order,
+            amendedBy: article.amendedBy,
             anchor: article.stableId,
           },
         });
@@ -971,6 +1128,7 @@ export async function writeParsedLaw(
             title: fragment.title,
             text: fragment.text,
             order: fragment.order,
+            amendedBy: fragment.amendedBy,
             anchor: fragment.stableId,
           },
           create: {
@@ -982,6 +1140,7 @@ export async function writeParsedLaw(
             title: fragment.title,
             text: fragment.text,
             order: fragment.order,
+            amendedBy: fragment.amendedBy,
             anchor: fragment.stableId,
           },
         });
@@ -1118,6 +1277,13 @@ function buildVersionId(revisionDate: string) {
 
 function normalizeForComparison(value: string) {
   return value.replace(/\s+/g, " ").trim();
+}
+
+/** Of the text as the source has it, so that a stored edition can be checked against the source. */
+export function hashSourceText({ corrections, fullText }: Pick<ParsedLaw, "corrections" | "fullText">) {
+  return sha256(
+    corrections.reduce((text, item) => text.replace(item.correctStart, item.sourceStart), fullText),
+  );
 }
 
 export function sha256(value: string) {

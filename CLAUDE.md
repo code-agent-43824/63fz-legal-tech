@@ -68,7 +68,10 @@ integration test against a disposable database), db:ops:check and build.
 
 - **`stableId` is the identity of a fragment across editions.** Explanations and feedback reference
   it by string, not by foreign key, so a change to ID generation silently corrupts history. Read
-  `docs/STABLE-ID.md` before touching the importer's ID generation.
+  `docs/STABLE-ID.md` before touching the importer's ID generation. Addresses corrected once live on in
+  `src/lib/renamed-norms.ts`, because links with them were shared.
+- **A misprint of the source is corrected only through `SOURCE_CORRECTIONS`** in the importer, each with
+  its basis, and never by editing rows: the next re-import would bring it back.
 - **An editorial material belongs to the norm, not to the row its `fragmentId` names.** That row only
   records the wording the author had in view. Read materials through `src/lib/norm-materials.ts`; a
   query by `fragmentId` loses them all when the next edition becomes current.

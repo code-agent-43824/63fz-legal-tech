@@ -15,6 +15,7 @@ import {
   parseReaderQuery,
   resolveAnchorPageTarget,
 } from "../src/lib/reader-view";
+import { RENAMED_NORMS } from "../src/lib/renamed-norms";
 
 function makeEntry(overrides: Partial<ReaderChangeHistoryEntry> = {}): ReaderChangeHistoryEntry {
   return {
@@ -26,6 +27,8 @@ function makeEntry(overrides: Partial<ReaderChangeHistoryEntry> = {}): ReaderCha
     versionId: "v2",
     versionLabel: "Редакция 2",
     previousVersionLabel: "Редакция 1",
+    amendingLaws: [],
+    movedWith: null,
     beforeSnippet: null,
     afterSnippet: null,
     beforeSegments: [],
@@ -169,6 +172,31 @@ test("materials about a whole article go with every view that shows the whole ar
 
   const [hit] = buildReaderView(data, parseReaderQuery({ q: "о статье" })).searchResults;
   assert.deepEqual([hit.kind, hit.stableId], ["editorial", stableId]);
+});
+
+test("links with a corrected address still open the norm", () => {
+  const data = makeReaderData();
+  const [was, now] = ["63fz.article_18.part_1.paragraph_1", "63fz.article_18.part_1.point_1.point_ru5"];
+  const template = data.fragments[0];
+  data.fragments.push({ ...template, id: now, stableId: now });
+  data.toc.push({ id: now, parentStableId: null, stableId: now, title: "д", type: "point" });
+
+  const focused = buildReaderView(data, parseReaderQuery({ mode: "focus", node: was, change: `${was}..a..b` }));
+  assert.deepEqual([focused.selectedStableId, focused.missingNode, focused.selectedChangeId], [now, null, `${now}..a..b`]);
+  assert.deepEqual(resolveAnchorPageTarget(`#${was}`, data.toc, null), { anchor: now, stableId: now });
+
+  // An address that a later edition really has is that norm, not the renamed one.
+  data.toc.push({ id: was, parentStableId: null, stableId: was, title: "абзац", type: "paragraph" });
+  assert.equal(buildReaderView(data, parseReaderQuery({ mode: "focus", node: was })).selectedStableId, was);
+});
+
+test("the migration renames exactly the addresses old links are resolved by", () => {
+  const sql = readFileSync("prisma/migrations/20261224140000_correct_norm_addresses/migration.sql", "utf8");
+  const lists = sql.split("WITH renamed(").slice(1).map((part) => part.slice(0, part.indexOf("UPDATE")));
+  const pairs = lists.map((list) =>
+    Object.fromEntries([...list.matchAll(/\('(63fz[^']+)', '(63fz[^']+)'/g)].map(([, was, now]) => [was, now])),
+  );
+  assert.deepEqual(pairs, [RENAMED_NORMS, RENAMED_NORMS, RENAMED_NORMS]);
 });
 
 test("feed mode sends every fragment", () => {

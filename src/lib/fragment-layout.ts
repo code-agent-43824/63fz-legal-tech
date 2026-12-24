@@ -33,7 +33,7 @@ export function fragmentPlace(title: string, articleTitle: string | null): strin
 
 export type FragmentLine = {
   fragment: ReaderFragment;
-  /** 0 for a part of the article, 1 for a point inside a part. */
+  /** 0 for a part of the article, 1 for a point inside a part, 2 for a subpoint of that point. */
   level: number;
   /** Where the fragment belongs, given only when the text around it does not show that. */
   place: string | null;
@@ -70,7 +70,8 @@ export function groupByArticle(
     const hasContext = !isNested || shown.has(parent!) || previousParent === parent;
     group.lines.push({
       fragment,
-      level: isNested && fragment.stableId !== key ? 1 : 0,
+      // The address spells out the nesting: law, article, part, point, subpoint.
+      level: isNested ? Math.max(1, fragment.stableId.split(".").length - 3) : 0,
       place: hasContext ? null : fragmentPlace(fragment.title, article!.title),
     });
     shown.add(fragment.stableId);
@@ -104,19 +105,29 @@ export function findNeighbourArticles(toc: ReaderTocItem[], articleStableId: str
 
 type HistoryEntry = ReaderFragment["changeHistory"][number];
 
-export const HISTORY_STATUS_LABELS: Record<HistoryEntry["status"], string> = {
+const HISTORY_STATUS_LABELS: Record<HistoryEntry["status"], string> = {
   changed: "Изменено",
   deleted: "Удалено",
   introduced: "Введено",
 };
 
+/** A norm that only got another number was neither written nor removed by the law. */
+export function historyLabel({ movedWith, status }: Pick<HistoryEntry, "movedWith" | "status">): string {
+  return movedWith ? "Перенумеровано" : HISTORY_STATUS_LABELS[status];
+}
+
 /** The note under a fragment. The history runs from the oldest edition to the newest. */
 export function historySummary(entries: HistoryEntry[]): string {
   const latest = entries[entries.length - 1];
-  const change = `${HISTORY_STATUS_LABELS[latest.status].toLowerCase()}: ${lowerFirst(latest.versionLabel)}`;
+  const change = `${historyLabel(latest).toLowerCase()}: ${lowerFirst(latest.versionLabel)}${formatLawNumbers(latest.amendingLaws)}`;
   return entries.length === 1
     ? `(${change})`
     : `(изменений: ${entries.length}, последнее — ${change})`;
+}
+
+/** `04.08.2023 N 457-ФЗ` → `, 457-ФЗ`: the edition beside it already carries a date. */
+function formatLawNumbers(laws: string[]) {
+  return laws.map((law) => `, ${law.replace(/^.* N /, "")}`).join("");
 }
 
 export function lowerFirst(value: string): string {

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { findAmendingLaws, findRenumberedNorms } from "../src/lib/law-data";
 import {
+  hashSourceText,
   listEditorialContentOnRemovedFragments,
   parseLawHtml,
   reconstructFullTextFromDetailedFragments,
@@ -80,6 +82,113 @@ test("historical article sequences may omit only later inserted articles", () =>
     validateParsedLaw(parsed).some((warning) => warning.startsWith("Unexpected article sequence")),
     true,
   );
+});
+
+const page = (body: string) =>
+  `<div id="js-revisions-status">Редакция от 31.07.2025</div><div id="js-doc-text-content-part"><p>ФЕДЕРАЛЬНЫЙ ЗАКОН ОБ ЭЛЕКТРОННОЙ ПОДПИСИ</p>${body}</div>`;
+const metadata = { effectiveDate: "2026-03-01", revisionDate: "2025-07-31" };
+const warningsOf = (body: string, start: string) =>
+  validateParsedLaw(parseLawHtml(page(body), metadata)).filter((warning) => warning.startsWith(start));
+
+// Independent audit, 2026-12-24.
+test("a lettered subpoint belongs to its point, and a number typed into the text is still a number", () => {
+  const { fragments } = parseLawHtml(
+    page(
+      `<h3>Статья 18. Выдача квалифицированного сертификата</h3>
+       <p class="dt-m1"><span class="dt-m">1.</span> Удостоверяющий центр обязан:</p>
+       <p class="dt-m2"><span class="dt-m">1)</span> идентифицировать заявителя:</p>
+       <p class="dt-m2"><span class="dt-m">а)</span> в отношении физического лица;</p>
+       <p class="dt-p">б)&nbsp;в отношении государственного органа. <span class="dt-r">(в ред. Федерального закона <a>от 21.04.2025 N 94-ФЗ</a>)</span></p>
+       <p class="dt-m2"><span class="dt-m">2)</span> получить подтверждение.</p>
+       <p>Абзац без номера от 6 апреля.</p>
+       <p class="dt-p">2.&nbsp;Вторая часть.</p>`,
+    ),
+    metadata,
+  );
+  assert.deepEqual(
+    fragments.slice(2).map(({ amendedBy, stableId, title, type }) => [stableId.slice(16), type, title.split(", ").slice(1).join(", "), ...amendedBy]),
+    [
+      ["part_1", "part", "часть 1"],
+      ["part_1.point_1", "point", "часть 1, пункт 1"],
+      ["part_1.point_1.point_ru1", "point", "часть 1, пункт 1, подпункт «а»"],
+      ["part_1.point_1.point_ru2", "point", "часть 1, пункт 1, подпункт «б»", "21.04.2025 N 94-ФЗ"],
+      ["part_1.point_2", "point", "часть 1, пункт 2"],
+      ["part_1.paragraph_1", "paragraph", "часть 1, абзац 1"],
+      ["part_2", "part", "часть 2"],
+    ],
+  );
+});
+
+test("an edition with articles 13.1 and 14.1 raises no sequence warning, a missing or misplaced one does", () => {
+  const numbers = Array.from({ length: 20 }, (_, index) => `${index + 1}`);
+  const law = (list: string[]) =>
+    list.map((number) => `<h3>Статья ${number}. Статья</h3><p>Текст статьи ${number}, достаточный для проверки.</p>`).join("");
+  const start = "Unexpected article sequence";
+  const extended = [...numbers.slice(0, 13), "13.1", "14", "14.1", ...numbers.slice(14)];
+
+  assert.deepEqual(warningsOf(law(extended), start), []);
+  assert.equal(warningsOf(law(numbers.filter((number) => number !== "7")), start).length, 1);
+  assert.equal(warningsOf(law(["2", "1", ...numbers.slice(2)]), start).length, 1);
+});
+
+test("a misprinted number is corrected only where it is listed, and stops the import elsewhere", () => {
+  const points = (article: number, text: string) =>
+    `<h3>Статья ${article}. Статья</h3><p class="dt-m1"><span class="dt-m">1.</span> Первая.</p><p class="dt-m1"><span class="dt-m">2.</span> Вторая:</p>
+     ${[1, 2, 3, 4, 5].map((point) => `<p class="dt-m2"><span class="dt-m">${point})</span> пункт;</p>`).join("")}
+     <p class="dt-m2"><span class="dt-m">б)</span> ${text}</p><p class="dt-m2"><span class="dt-m">7)</span> пункт.</p>`;
+  const start = "Numbering break";
+  const listed = points(18, "номер свидетельства о постановке на учет в налоговом органе;");
+  const parsed = parseLawHtml(page(listed), metadata);
+
+  assert.deepEqual(warningsOf(listed, start), []);
+  assert.deepEqual(parsed.corrections.map((item) => item.parent), ["63fz.article_18.part_2"]);
+  const point = parsed.fragments.find((fragment) => fragment.stableId === "63fz.article_18.part_2.point_6")!;
+  assert.match(point.text, /^6\) номер свидетельства/);
+  assert.equal(reconstructFullTextFromDetailedFragments(parsed), parsed.fullText);
+  // The stored hash is of what the source says, so the edition can still be checked against it.
+  assert.equal(hashSourceText(parsed), sha256(parsed.fullText.replace("6) номер", "б) номер")));
+
+  assert.equal(warningsOf(points(12, "другой текст;"), start).length, 2);
+});
+
+test("a reference of the law to its own part must have a target", () => {
+  const law = (number: number) =>
+    `<h3>Статья 8. Орган</h3><p class="dt-m1"><span class="dt-m">1.</span> В соответствии с частью ${number} статьи 8 настоящего Федерального закона.</p>`;
+  assert.deepEqual(warningsOf(law(1), "Reference without"), []);
+  assert.deepEqual(warningsOf(law(6), "Reference without"), [
+    "Reference without a target: 63fz.article_8.part_1 speaks of 63fz.article_8.part_6.",
+  ]);
+});
+
+test("the history names the law of a change and tells a renumbered norm from a new one", () => {
+  const edition = (rows: Array<[string, string, string, string[]?]>) =>
+    new Map(rows.map(([stableId, title, text, amendedBy = []]) => [stableId, { amendedBy, text, title }]));
+  const title = "Статья 10. Обязанности, и не только";
+  const before = edition([
+    ["63fz.article_10", title, ""],
+    ["63fz.article_10.point_1", `${title}, пункт 1`, "1) хранить ключ;"],
+    ["63fz.article_10.point_2", `${title}, пункт 2`, "2) утратил силу;"],
+    ["63fz.article_10.point_3", `${title}, пункт 3`, "3) утратил силу;"],
+  ]);
+  const after = edition([
+    ["63fz.article_10", title, "", ["27.12.2019 N 476-ФЗ"]],
+    ["63fz.article_10.part_1", `${title}, часть 1`, "1. Участники обязаны:"],
+    ["63fz.article_10.part_1.point_1", `${title}, часть 1, пункт 1`, "1) хранить ключ;"],
+    ["63fz.article_10.part_1.point_2", `${title}, часть 1, пункт 2`, "2) утратил силу;"],
+    ["63fz.article_16_1", "Статья 16.1. Контроль", "", ["27.12.2019 N 476-ФЗ"]],
+    ["63fz.article_16_1.part_1", "Статья 16.1. Контроль, часть 1", "1. Контроль."],
+  ]);
+
+  assert.deepEqual([...findRenumberedNorms(before, after)], [
+    ["63fz.article_10.part_1.point_1", "Статья 10, пункт 1"],
+    ["63fz.article_10.point_1", "Статья 10, часть 1, пункт 1"],
+  ]);
+  assert.deepEqual(findAmendingLaws("63fz.article_10", before, after), ["27.12.2019 N 476-ФЗ"]);
+  assert.deepEqual(findAmendingLaws("63fz.article_16_1.part_1", before, after), ["27.12.2019 N 476-ФЗ"]);
+  // The article was there before, so its note does not say who added this part.
+  assert.deepEqual(findAmendingLaws("63fz.article_10.part_1", before, after), []);
+  assert.deepEqual(findAmendingLaws("63fz.article_10", after, after), []);
+  assert.deepEqual(findAmendingLaws("63fz.article_10.point_1", before, after), []);
 });
 
 const sourceNotesHtml = `
