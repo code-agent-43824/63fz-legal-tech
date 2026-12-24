@@ -157,6 +157,13 @@ type ReaderHistoryFragment = {
   type: string;
 };
 
+type ReaderArticleHeading = {
+  amendedBy: string[];
+  lawVersionId: string;
+  stableId: string;
+  title: string | null;
+};
+
 type ReaderTextFragment = {
   text: string;
 };
@@ -361,7 +368,7 @@ async function getReaderDataFromDatabase(
   );
   const displayFragments = selectDisplayFragments(fragments);
   const displayStableIds = displayFragments.map((fragment) => fragment.stableId);
-  const [historyVersions, changeExplanations, materials] = await Promise.all([
+  const [historyVersions, articleHeadings, changeExplanations, materials] = await Promise.all([
     prisma.lawVersion.findMany({
       where: {
         id: { in: versions.map((version) => version.id) },
@@ -373,7 +380,8 @@ async function getReaderDataFromDatabase(
         id: true,
         title: true,
         fragments: {
-          orderBy: { order: "asc" },
+          // The full text of an article repeats its parts, and all editions of it are megabytes.
+          where: { OR: [{ type: { not: "article" } }, { stableId: { in: displayStableIds } }] },
           select: {
             amendedBy: true,
             stableId: true,
@@ -383,6 +391,10 @@ async function getReaderDataFromDatabase(
           },
         },
       },
+    }),
+    prisma.lawFragment.findMany({
+      where: { type: "article", lawVersionId: { in: versions.map((version) => version.id) } },
+      select: { amendedBy: true, lawVersionId: true, stableId: true, title: true },
     }),
     prisma.fragmentChangeExplanation.findMany({
       where: {
@@ -396,6 +408,7 @@ async function getReaderDataFromDatabase(
   ]);
   const changeHistoriesByStableId = buildChangeHistoriesByStableId(
     historyVersions,
+    articleHeadings,
     changeExplanations,
     displayStableIds,
     now,
@@ -575,6 +588,7 @@ function buildChangeHistoriesByStableId(
     id: string;
     title: string;
   }>,
+  articleHeadings: ReaderArticleHeading[],
   changeExplanations: ReaderDbChangeExplanation[],
   displayStableIds: string[],
   now: Date,
@@ -594,12 +608,8 @@ function buildChangeHistoriesByStableId(
       now,
     );
     const versionLabel = formatVersionLabel(version.title, version.effectiveDate, now);
-    const previousFragmentsByStableId = new Map(
-      previousVersion.fragments.map((fragment) => [fragment.stableId, fragment]),
-    );
-    const fragmentsByStableId = new Map(
-      version.fragments.map((fragment) => [fragment.stableId, fragment]),
-    );
+    const previousFragmentsByStableId = indexEdition(previousVersion, articleHeadings);
+    const fragmentsByStableId = indexEdition(version, articleHeadings);
     const moves = findRenumberedNorms(previousFragmentsByStableId, fragmentsByStableId);
 
     for (const stableId of displayStableIds) {
@@ -670,6 +680,19 @@ export function findAmendingLaws(
 
   const parent = stableId.slice(0, stableId.lastIndexOf("."));
   return next.has(parent) && !previous.has(parent) ? findAmendingLaws(parent, previous, next) : [];
+}
+
+/** The headings stand in for the articles whose text was not loaded: their title and notes matter. */
+function indexEdition(
+  { fragments, id }: { fragments: ReaderHistoryFragment[]; id: string },
+  articleHeadings: ReaderArticleHeading[],
+) {
+  const edition = new Map<string, Pick<ReaderHistoryFragment, "amendedBy" | "text" | "title">>();
+  for (const heading of articleHeadings) {
+    if (heading.lawVersionId === id) edition.set(heading.stableId, { ...heading, text: "" });
+  }
+  for (const fragment of fragments) edition.set(fragment.stableId, fragment);
+  return edition;
 }
 
 /** `Статья 10, пункт 1`, without the name of the article. */
