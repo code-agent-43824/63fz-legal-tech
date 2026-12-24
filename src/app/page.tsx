@@ -11,13 +11,12 @@ type HomeProps = {
 };
 
 export default async function Home({ searchParams }: HomeProps) {
-  const params = await searchParams;
-  const version = typeof params.version === "string" ? params.version : undefined;
+  const query = parseReaderQuery(await searchParams);
 
   // The full snapshot stays cached per version; the view is narrowed here so the browser only
   // receives the fragments it actually renders.
-  const readerData = await voidReaderEtagsOnFailure(() => getReaderData(version));
-  const view = buildReaderView(readerData, parseReaderQuery(params));
+  const readerData = await voidReaderEtagsOnFailure(() => getReaderData(query.version ?? undefined));
+  const view = buildReaderView(readerData, query);
 
   return (
     <main className={`reader min-h-screen bg-white text-neutral-950 ${readerFontClass}`}>

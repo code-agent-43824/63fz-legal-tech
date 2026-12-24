@@ -318,6 +318,42 @@ test("integration: an expert cannot act in another expert's name", { skip }, asy
   });
 });
 
+test("integration: a material is edited from any edition of its norm, and from no other norm", { skip }, async () => {
+  await withFixture(async (fixture) => {
+    const { cookies, fragmentId, transition } = fixture;
+    const addFragment = (lawVersionId: string, stableId: string) =>
+      prisma.lawFragment.create({
+        data: { lawVersionId, stableId, anchor: stableId, type: "article", text: "Прежний текст", order: 1 },
+      });
+    const older = await addFragment(transition.fromVersionId, transition.stableId);
+    const otherNorm = await addFragment(transition.toVersionId, "63fz.article_2");
+    setSessionCookie(cookies.owner);
+
+    for (const kind of ["explanation", "comment"] as const) {
+      const steps = [
+        ["draft", fragmentActions.updateContent, { text: "Правка" }],
+        ["in_review", fragmentActions.publishReviewedContent, CHECKLIST],
+      ] as const;
+      for (const [status, action, fields] of steps) {
+        const { fragmentId: writtenFor, ...form } = await createContribution({ ...fixture, fragmentId: older.id }, kind, status);
+        const stored = () =>
+          kind === "explanation"
+            ? prisma.plainExplanation.findUniqueOrThrow({ where: { id: String(form.id) } })
+            : prisma.expertComment.findUniqueOrThrow({ where: { id: String(form.id) } });
+        assert.equal(writtenFor, older.id);
+
+        const send = (target: string) =>
+          action({ status: "idle" }, toFormData({ ...form, ...fields, fragmentId: target }));
+        assertRefused(await send(otherNorm.id), /не найден/, `${kind} ${status}: another norm`);
+        assert.equal((await stored()).fragmentId, older.id);
+        // The author had the current text in view, so from now on the material is about it.
+        assert.deepEqual(await send(fragmentId), { status: "done" });
+        assert.equal((await stored()).fragmentId, fragmentId);
+      }
+    }
+  });
+});
+
 test("integration: only the administrator exports the law", { skip }, async () => {
   await withFixture(async ({ cookies }) => {
     for (const role of ["owner", "stranger"] as const) {

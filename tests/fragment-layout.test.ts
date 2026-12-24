@@ -35,7 +35,6 @@ function fragments(...stableIds: string[]): ReaderFragment[] {
     blocks: [],
     changeHistory: [],
     changeStatus: "current",
-    commentarySource: "none",
     references: [],
     text: "",
   }));

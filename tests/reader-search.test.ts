@@ -93,7 +93,6 @@ function makeReaderData(): ReaderData {
         title: "Пункт 8",
         text: "Текст закона про нотариальной доверенности.",
         changeStatus: "current",
-        commentarySource: "selected",
         references: [],
         blocks: [{ title: "Простыми словами", text: "Простое объяснение нормы.", sourceLinks: [] }],
         changeHistory: [

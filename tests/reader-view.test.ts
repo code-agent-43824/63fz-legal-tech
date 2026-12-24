@@ -51,7 +51,6 @@ function makeFragment(
     title: stableId,
     text: `Текст ${stableId}`,
     changeStatus: "current",
-    commentarySource: "selected",
     changeHistory: [],
     blocks: [],
     references: [],
@@ -129,6 +128,18 @@ test("parseReaderQuery reads focus mode, node, search and change filters", () =>
   assert.equal(query.selectedChangeId, "c13");
   assert.equal(query.filters.article, "13");
   assert.equal(query.filters.type, "changed");
+});
+
+// Before 2026-12-24 a link to an edition that is not here opened the current one without a word.
+test("an edition the address names and the reader does not have is reported", () => {
+  const data = { ...makeReaderData(), isDemo: false, selectedVersionId: "v2" };
+  const isMissing = (params: Record<string, string>) =>
+    buildReaderView(data, parseReaderQuery(params)).isRequestedVersionMissing;
+
+  assert.equal(isMissing({ version: "no-such-edition" }), true);
+  assert.equal(isMissing({ version: "v2" }), false);
+  assert.equal(isMissing({ version: "" }), false);
+  assert.equal(isMissing({}), false);
 });
 
 test("parseReaderQuery takes the first value of a repeated parameter", () => {

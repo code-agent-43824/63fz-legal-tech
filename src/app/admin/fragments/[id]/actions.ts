@@ -122,6 +122,7 @@ export const updateContent = editorialAction(async (formData) => {
       assertEditorialVersionWritten(await prisma.plainExplanation.updateMany({
         where: { id, updatedAt: existing.updatedAt },
         data: {
+          fragmentId,
           text: readRequiredText(formData, "text"),
           sourceLinks,
           origin,
@@ -136,6 +137,7 @@ export const updateContent = editorialAction(async (formData) => {
       assertEditorialVersionWritten(await prisma.expertComment.updateMany({
         where: { id, updatedAt: existing.updatedAt },
         data: {
+          fragmentId,
           text: readRequiredText(formData, "text"),
           sourceLinks,
           origin,
@@ -154,6 +156,7 @@ export const updateContent = editorialAction(async (formData) => {
     assertEditorialVersionWritten(await prisma.issue.updateMany({
       where: { id, updatedAt: existing.updatedAt },
       data: {
+        fragmentId,
         type: readIssueType(formData),
         title: readRequiredText(formData, "title", 300),
         description: readRequiredText(formData, "description"),
@@ -165,6 +168,7 @@ export const updateContent = editorialAction(async (formData) => {
     assertEditorialVersionWritten(await prisma.proposedRevision.updateMany({
       where: { id, updatedAt: existing.updatedAt },
       data: {
+        fragmentId,
         originalText: readRequiredText(formData, "originalText"),
         proposedText: readRequiredText(formData, "proposedText"),
         rationale: readRequiredText(formData, "rationale"),
@@ -197,7 +201,7 @@ export const publishReviewedContent = editorialAction(async (formData) => {
   const contentHash = hashContributionRecord(kind, record);
   const reviewedAt = new Date();
   assertOpenedVersion(formData, record.version);
-  await setContributionWorkflowState(kind, id, record.updatedAt, { status: "published", reviewedAt, reviewedContentSha256: contentHash });
+  await setContributionWorkflowState(kind, id, record.updatedAt, { fragmentId, status: "published", reviewedAt, reviewedContentSha256: contentHash });
   await recordEditorialAudit({ actor, action: "content.publish-reviewed", entityType: kind, entityId: id, details: { fragmentId, origin: record.origin, contentHash, checklist } });
   await revalidateFragment(fragmentId);
 });
@@ -242,7 +246,7 @@ async function setContributionWorkflowState(
   kind: "explanation" | "comment",
   id: string,
   readAt: Date | null,
-  data: { status: "draft" | "in_review" | "published" | "unpublished"; reviewedAt?: Date | null; reviewedContentSha256?: string | null },
+  data: { fragmentId?: string; status: "draft" | "in_review" | "published" | "unpublished"; reviewedAt?: Date | null; reviewedContentSha256?: string | null },
 ) {
   const where = readAt ? { id, updatedAt: readAt } : { id };
   assertEditorialVersionWritten(
@@ -272,26 +276,41 @@ function requireActorExpert(actor: EditorialActor) {
   return { id: actor.id, displayName: actor.displayName, professionalTitle: actor.professionalTitle };
 }
 
+const NORM_OF_FRAGMENT = { select: { stableId: true, lawVersion: { select: { lawId: true } } } } as const;
+
+/**
+ * The form names the row whose text was on the page. The material may still point to another
+ * edition's row of the same norm, so the norms are compared. Saving or publishing then moves the
+ * material to the named row: that is the wording its author had in view.
+ */
+async function isSameNorm(
+  norm: { stableId: string; lawVersion: { lawId: string } },
+  fragmentId: string,
+) {
+  const shown = await prisma.lawFragment.findUnique({ where: { id: fragmentId }, ...NORM_OF_FRAGMENT });
+  return shown?.stableId === norm.stableId && shown.lawVersion.lawId === norm.lawVersion.lawId;
+}
+
 async function getContentRecord(kind: string, id: string, fragmentId: string) {
   if (kind === "explanation") {
-    const item = await prisma.plainExplanation.findUnique({ where: { id }, select: { authorId: true, fragmentId: true, status: true, origin: true, sourceLinks: true, text: true, reviewedContentSha256: true, updatedAt: true } });
-    if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Пояснение не найдено: возможно, его уже удалили. Обновите страницу.");
+    const item = await prisma.plainExplanation.findUnique({ where: { id }, select: { authorId: true, fragment: NORM_OF_FRAGMENT, status: true, origin: true, sourceLinks: true, text: true, reviewedContentSha256: true, updatedAt: true } });
+    if (!item || !(await isSameNorm(item.fragment, fragmentId))) throw new EditorialInputError("Пояснение не найдено: возможно, его уже удалили. Обновите страницу.");
     return { ...item, version: formatEditorialVersion(item), contributionKind: null };
   }
   if (kind === "comment") {
-    const item = await prisma.expertComment.findUnique({ where: { id }, select: { authorId: true, fragmentId: true, status: true, origin: true, sourceLinks: true, text: true, kind: true, reviewedContentSha256: true, updatedAt: true } });
-    if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Комментарий не найден: возможно, его уже удалили. Обновите страницу.");
+    const item = await prisma.expertComment.findUnique({ where: { id }, select: { authorId: true, fragment: NORM_OF_FRAGMENT, status: true, origin: true, sourceLinks: true, text: true, kind: true, reviewedContentSha256: true, updatedAt: true } });
+    if (!item || !(await isSameNorm(item.fragment, fragmentId))) throw new EditorialInputError("Комментарий не найден: возможно, его уже удалили. Обновите страницу.");
     return { ...item, version: formatEditorialVersion(item), contributionKind: item.kind };
   }
   if (kind === "issue") {
-    const item = await prisma.issue.findUnique({ where: { id } });
-    if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Запись не найдена: возможно, её уже удалили. Обновите страницу.");
-    return { fragmentId: item.fragmentId, status: item.status, updatedAt: item.updatedAt, version: formatEditorialVersion(item, { withStatus: true }), authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
+    const item = await prisma.issue.findUnique({ where: { id }, include: { fragment: NORM_OF_FRAGMENT } });
+    if (!item || !(await isSameNorm(item.fragment, fragmentId))) throw new EditorialInputError("Запись не найдена: возможно, её уже удалили. Обновите страницу.");
+    return { status: item.status, updatedAt: item.updatedAt, version: formatEditorialVersion(item, { withStatus: true }), authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
   }
   if (kind === "revision") {
-    const item = await prisma.proposedRevision.findUnique({ where: { id } });
-    if (!item || item.fragmentId !== fragmentId) throw new EditorialInputError("Предложенная редакция не найдена: возможно, её уже удалили. Обновите страницу.");
-    return { fragmentId: item.fragmentId, status: item.status, updatedAt: item.updatedAt, version: formatEditorialVersion(item, { withStatus: true }), authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
+    const item = await prisma.proposedRevision.findUnique({ where: { id }, include: { fragment: NORM_OF_FRAGMENT } });
+    if (!item || !(await isSameNorm(item.fragment, fragmentId))) throw new EditorialInputError("Предложенная редакция не найдена: возможно, её уже удалили. Обновите страницу.");
+    return { status: item.status, updatedAt: item.updatedAt, version: formatEditorialVersion(item, { withStatus: true }), authorId: null, origin: null, sourceLinks: null, text: null, reviewedContentSha256: null, contributionKind: null };
   }
   throw new Error("Unsupported content kind");
 }

@@ -116,7 +116,11 @@ async function buildPlan(prisma: PrismaClient, drafts: DraftEntry[]): Promise<Pl
     }
 
     const existing = await prisma.plainExplanation.findFirst({
-      where: { fragmentId: fragment.id, origin: "ai_assisted" },
+      // Of the norm, not of this row: the draft may have been staged under an earlier edition.
+      where: {
+        origin: "ai_assisted",
+        fragment: { stableId: draft.stableId, lawVersion: { law: { slug: PUBLIC_LAW_SLUG } } },
+      },
       select: { id: true, status: true },
     });
 

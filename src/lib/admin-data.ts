@@ -9,6 +9,7 @@ import {
 } from "@/lib/law-version-order";
 import { PUBLIC_LAW_SLUG, PUBLIC_VERSION_STATUSES } from "@/lib/law-scope";
 import { BoundedMemoryCache } from "@/lib/reader-cache";
+import { getRevisionNeed } from "@/lib/norm-materials";
 import { normalizeSearchText } from "@/lib/reader-search";
 import { buildFullTextSnippet, buildTextDiffSummary } from "@/lib/text-diff";
 import { formatVersionLabel } from "@/lib/version-label";
@@ -28,9 +29,17 @@ export type AdminFragmentListItem = {
   proposedRevisionCount: number;
 };
 
+/** Where a material was written, when that is not the wording now on the page. */
+type AdminMaterialOrigin = {
+  /** The edition it was written for if this page shows another wording of the norm; else null. */
+  writtenForLabel: string | null;
+};
+
 export type AdminFragmentDetails = AdminFragmentListItem & {
+  /** The norm is not in the current edition: this is its last text, and nothing here is shown there. */
+  isRemovedFromCurrent: boolean;
   originalText: string;
-  plainExplanations: Array<{
+  plainExplanations: Array<AdminMaterialOrigin & {
     id: string;
     text: string;
     status: string;
@@ -40,7 +49,7 @@ export type AdminFragmentDetails = AdminFragmentListItem & {
     sourceLinks: string | null;
     reviewedAt: Date | null;
   }>;
-  expertComments: Array<{
+  expertComments: Array<AdminMaterialOrigin & {
     id: string;
     expertName: string;
     expertTitle: string | null;
@@ -52,7 +61,7 @@ export type AdminFragmentDetails = AdminFragmentListItem & {
     sourceLinks: string | null;
     reviewedAt: Date | null;
   }>;
-  issues: Array<{
+  issues: Array<AdminMaterialOrigin & {
     id: string;
     type: string;
     title: string;
@@ -60,7 +69,7 @@ export type AdminFragmentDetails = AdminFragmentListItem & {
     severity: string;
     status: string;
   }>;
-  proposedRevisions: Array<{
+  proposedRevisions: Array<AdminMaterialOrigin & {
     id: string;
     originalText: string;
     proposedText: string;
@@ -150,17 +159,8 @@ export async function getAdminFragments(): Promise<AdminFragmentListItem[]> {
   const fragments = await prisma.lawFragment.findMany({
     where: { lawVersionId: law.currentVersionId },
     orderBy: { order: "asc" },
-    include: {
-      _count: {
-        select: {
-          plainExplanations: true,
-          expertComments: true,
-          issues: true,
-          proposedRevisions: true,
-        },
-      },
-    },
   });
+  const counts = await countNormMaterials(law.id);
 
   return fragments.map((fragment) => ({
     id: fragment.id,
@@ -171,11 +171,71 @@ export async function getAdminFragments(): Promise<AdminFragmentListItem[]> {
     number: fragment.number,
     anchor: fragment.anchor,
     text: fragment.text,
-    explanationCount: fragment._count.plainExplanations,
-    expertCommentCount: fragment._count.expertComments,
-    issueCount: fragment._count.issues,
-    proposedRevisionCount: fragment._count.proposedRevisions,
+    ...(counts.get(fragment.stableId) ?? NO_MATERIALS),
   }));
+}
+
+const NO_MATERIALS = {
+  explanationCount: 0,
+  expertCommentCount: 0,
+  issueCount: 0,
+  proposedRevisionCount: 0,
+};
+
+/** Materials of every norm, whichever edition they were written for. */
+async function countNormMaterials(lawId: string) {
+  const rows = await prisma.lawFragment.findMany({
+    where: {
+      lawVersion: { lawId },
+      OR: [
+        { plainExplanations: { some: {} } },
+        { expertComments: { some: {} } },
+        { issues: { some: {} } },
+        { proposedRevisions: { some: {} } },
+      ],
+    },
+    select: {
+      stableId: true,
+      _count: {
+        select: {
+          plainExplanations: true,
+          expertComments: true,
+          issues: true,
+          proposedRevisions: true,
+        },
+      },
+    },
+  });
+  const counts = new Map<string, typeof NO_MATERIALS>();
+  for (const { _count, stableId } of rows) {
+    const total = counts.get(stableId) ?? NO_MATERIALS;
+    counts.set(stableId, {
+      explanationCount: total.explanationCount + _count.plainExplanations,
+      expertCommentCount: total.expertCommentCount + _count.expertComments,
+      issueCount: total.issueCount + _count.issues,
+      proposedRevisionCount: total.proposedRevisionCount + _count.proposedRevisions,
+    });
+  }
+  return counts;
+}
+
+/**
+ * The row of the current edition that stands for the same norm. Materials are edited against the
+ * text in force, so a link to an older row of a norm that still exists leads there.
+ */
+export async function findCurrentFragmentId(fragmentId: string) {
+  if (!process.env.DATABASE_URL) return null;
+  const fragment = await prisma.lawFragment.findUnique({
+    where: { id: fragmentId },
+    select: { stableId: true, lawVersion: { select: { law: { select: { currentVersionId: true } } } } },
+  });
+  const currentVersionId = fragment?.lawVersion.law.currentVersionId;
+  if (!fragment || !currentVersionId) return null;
+  const current = await prisma.lawFragment.findUnique({
+    where: { lawVersionId_stableId: { lawVersionId: currentVersionId, stableId: fragment.stableId } },
+    select: { id: true },
+  });
+  return current?.id ?? null;
 }
 
 export async function getAdminFragmentDetails(
@@ -195,6 +255,7 @@ export async function getAdminFragmentDetails(
       number: "1",
       anchor: "63fz.article_1",
       text: "DEMO DATA: база не подключена.",
+      isRemovedFromCurrent: false,
       originalText: "DEMO DATA: база не подключена, поэтому это read-only fallback.",
       explanationCount: 0,
       expertCommentCount: 0,
@@ -209,25 +270,38 @@ export async function getAdminFragmentDetails(
 
   const fragment = await prisma.lawFragment.findUnique({
     where: { id: fragmentId },
-    include: {
-      plainExplanations: { orderBy: { updatedAt: "desc" } },
-      expertComments: { orderBy: { updatedAt: "desc" } },
-      issues: { orderBy: { updatedAt: "desc" } },
-      proposedRevisions: { orderBy: { updatedAt: "desc" } },
-      _count: {
-        select: {
-          plainExplanations: true,
-          expertComments: true,
-          issues: true,
-          proposedRevisions: true,
-        },
-      },
-    },
+    include: { lawVersion: { select: { lawId: true, law: { select: { currentVersionId: true } } } } },
   });
 
   if (!fragment) {
     return null;
   }
+
+  // The materials of the norm, not of this row: see src/lib/norm-materials.ts.
+  const query = {
+    where: { fragment: { stableId: fragment.stableId, lawVersion: { lawId: fragment.lawVersion.lawId } } },
+    orderBy: { updatedAt: "desc" },
+    include: {
+      fragment: { select: { text: true, lawVersion: { select: { title: true, effectiveDate: true } } } },
+    },
+  } as const;
+  const [plainExplanations, expertComments, issues, proposedRevisions] = await Promise.all([
+    prisma.plainExplanation.findMany(query),
+    prisma.expertComment.findMany(query),
+    prisma.issue.findMany(query),
+    prisma.proposedRevision.findMany(query),
+  ]);
+  const now = new Date();
+  const withOrigin = <
+    T extends { fragment: { text: string; lawVersion: { title: string; effectiveDate: Date | null } } },
+  >(
+    item: T,
+  ) => ({
+    ...item,
+    writtenForLabel: getRevisionNeed(item.fragment, fragment)
+      ? formatVersionLabel(item.fragment.lawVersion.title, item.fragment.lawVersion.effectiveDate, now)
+      : null,
+  });
 
   return {
     id: fragment.id,
@@ -238,15 +312,16 @@ export async function getAdminFragmentDetails(
     number: fragment.number,
     anchor: fragment.anchor,
     text: fragment.text,
+    isRemovedFromCurrent: fragment.lawVersionId !== fragment.lawVersion.law.currentVersionId,
     originalText: fragment.text,
-    explanationCount: fragment._count.plainExplanations,
-    expertCommentCount: fragment._count.expertComments,
-    issueCount: fragment._count.issues,
-    proposedRevisionCount: fragment._count.proposedRevisions,
-    plainExplanations: fragment.plainExplanations,
-    expertComments: fragment.expertComments,
-    issues: fragment.issues,
-    proposedRevisions: fragment.proposedRevisions,
+    explanationCount: plainExplanations.length,
+    expertCommentCount: expertComments.length,
+    issueCount: issues.length,
+    proposedRevisionCount: proposedRevisions.length,
+    plainExplanations: plainExplanations.map(withOrigin),
+    expertComments: expertComments.map(withOrigin),
+    issues: issues.map(withOrigin),
+    proposedRevisions: proposedRevisions.map(withOrigin),
   };
 }
 

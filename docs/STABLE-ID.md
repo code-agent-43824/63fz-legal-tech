@@ -13,6 +13,10 @@
 - `FragmentChangeExplanation.stableId` и `ChangeFeedback.stableId` ссылаются на фрагменты
   **строкой, а не внешним ключом**. Если правила генерации изменятся, эти строки молча перестанут
   совпадать — ни одно ограничение этого не поймает.
+- Материалы экспертов (`PlainExplanation`, `ExpertComment`, `Issue`, `ProposedRevision`) хранят
+  `fragmentId`, но принадлежат норме: ридер, выгрузка и админка находят их по `stableId` во всех
+  редакциях, а строка `fragmentId` говорит, для какого текста материал написан
+  (`src/lib/norm-materials.ts`). Смена `stableId` отрывает от нормы и их.
 - Валидация ввода в админке требует шаблон `^63fz(?:\.[a-z0-9_]+)+$`
   (`src/lib/admin-validation.ts`).
 

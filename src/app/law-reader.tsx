@@ -25,6 +25,7 @@ import {
   type FragmentGroup,
   type FragmentLine,
 } from "@/lib/fragment-layout";
+import { findGapAfterVersion, findTransitionGap } from "@/lib/history-gaps";
 import type { ReaderFragment, ReaderTocItem, ReaderVersion } from "@/lib/law-data";
 import { formatLawReferenceLabel, type LawReference } from "@/lib/law-references";
 import type { ReaderSearchResult } from "@/lib/reader-search";
@@ -436,6 +437,7 @@ export function LawReader({ view }: { view: ReaderView }) {
       <ReaderMetadata
         changeSummary={view.changeSummary}
         currentVersion={currentVersion}
+        isRequestedVersionMissing={view.isRequestedVersionMissing}
         selectedVersion={selectedVersion}
       />
 
@@ -881,16 +883,19 @@ function searchKindLabel(kind: ReaderSearchResult["kind"]) {
 function ReaderMetadata({
   changeSummary,
   currentVersion,
+  isRequestedVersionMissing,
   selectedVersion,
 }: {
   changeSummary: ReaderView["changeSummary"];
   currentVersion: ReaderVersion | null;
+  isRequestedVersionMissing: boolean;
   selectedVersion: ReaderVersion | null;
 }) {
   const isCurrent = !selectedVersion || selectedVersion.isCurrent;
   const notYetInForce = Boolean(selectedVersion?.notYetInForce);
   const effectiveDate = formatDate(selectedVersion?.effectiveDate);
   const checkedAt = formatDate(selectedVersion?.sourceRetrievedAt);
+  const historyGap = findGapAfterVersion(selectedVersion?.id);
   // The counts are taken from the selected edition towards the current one. For an edition not yet
   // in force the change runs the other way: what the current edition lacks is being introduced,
   // what only the current edition has is being removed.
@@ -907,6 +912,12 @@ function ReaderMetadata({
       }`}
     >
       <div className="mx-auto max-w-[1180px] px-5 py-2.5 text-center">
+        {isRequestedVersionMissing ? (
+          <p className="mb-1" role="alert">
+            <strong>Редакции из этой ссылки здесь нет.</strong> Показана{" "}
+            {isCurrent ? "текущая" : "другая"}.
+          </p>
+        ) : null}
         <p className="flex flex-wrap justify-center gap-x-7 gap-y-0.5">
           <strong>
             {isCurrent
@@ -928,7 +939,6 @@ function ReaderMetadata({
                 href={selectedVersion.sourceLink.href}
                 rel="noreferrer"
                 target="_blank"
-                title="Консолидированный источник; официальные акты указаны в истории изменений"
               >
                 {selectedVersion.sourceLink.label}
               </a>
@@ -937,7 +947,15 @@ function ReaderMetadata({
             )}
           </span>
           {checkedAt ? <span>проверено {checkedAt}</span> : null}
+          <span>сводный текст, не официальная публикация</span>
         </p>
+        {historyGap ? (
+          <p className="wrap-anywhere mt-1">
+            До следующей редакции из списка закон меняли ещё несколько раз, этих редакций здесь нет:{" "}
+            {historyGap.laws.map((law) => law.replaceAll(" ", "\u00a0")).join(", ")}. На более поздние даты
+            этот текст может быть неверным.
+          </p>
+        ) : null}
         {!isCurrent && currentVersion ? (
           <p className="wrap-anywhere mt-1">
             Текущая: {lowerFirst(currentVersion.label)}.{" "}
@@ -1243,6 +1261,12 @@ function ChangeHistory({
                 Предыдущая: {lowerFirst(entry.previousVersionLabel)}
               </p>
             ) : null}
+            {findTransitionGap(entry.fromVersionId, entry.toVersionId) ? (
+              <p className="wrap-anywhere text-neutral-700">
+                Между этими редакциями закон менялся несколько раз, поэтому дата изменения может быть более
+                ранней.
+              </p>
+            ) : null}
             {entry.beforeSnippet ? (
               <p className="wrap-anywhere mt-1.5">
                 Было:{" "}
@@ -1421,11 +1445,6 @@ function Commentary({ fragment }: { fragment: ReaderFragment }) {
           ) : null}
         </details>
       ))}
-      {fragment.commentarySource === "current" ? (
-        <p className="border-t border-neutral-300 py-2.5 text-neutral-700">
-          Текст фрагмента совпадает с текущей редакцией, поэтому показаны действующие комментарии.
-        </p>
-      ) : null}
     </div>
   );
 }

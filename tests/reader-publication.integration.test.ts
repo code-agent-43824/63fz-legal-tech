@@ -332,6 +332,138 @@ test(
   },
 );
 
+// Found by an independent audit, 2026-12-24: materials were read through the rows of one edition, so
+// a new edition hid all of them, even where it left the norm as it was.
+test(
+  "integration: published materials follow their norm into the next edition",
+  {
+    skip: integrationDatabaseUrl
+      ? false
+      : "set INTEGRATION_DATABASE_URL to a disposable migrated database to run",
+  },
+  async () => {
+    process.env.DATABASE_URL = integrationDatabaseUrl;
+    const { PrismaClient } = await import("@prisma/client");
+    const { PUBLIC_LAW_SLUG } = await import("../src/lib/law-scope");
+    const { clearReaderDataMemoryCache, getReaderData } = await import("../src/lib/law-data");
+    const { buildMarkdownExport, getMarkdownExportData } = await import("../src/lib/markdown-export");
+    const { getAdminFragments, getAdminFragmentDetails, findCurrentFragmentId } = await import(
+      "../src/lib/admin-data"
+    );
+    const prisma = new PrismaClient();
+    const KEPT = "63fz.article_1";
+    const REWORDED = "63fz.article_2";
+    const REMOVED = "63fz.article_3";
+
+    const addVersion = (lawId: string, id: string, effectiveDate: string, texts: Record<string, string>) =>
+      prisma.lawVersion.create({
+        data: {
+          id,
+          lawId,
+          title: `63-ФЗ (ред. от ${id})`,
+          status: "published",
+          effectiveDate: new Date(effectiveDate),
+          fragments: {
+            create: Object.entries(texts).map(([stableId, text], index) => ({
+              stableId,
+              anchor: stableId,
+              type: "article" as const,
+              title: stableId,
+              text,
+              order: (index + 1) * 1000,
+            })),
+          },
+        },
+        include: { fragments: true },
+      });
+    const materialsIn = async (versionId: string) => {
+      clearReaderDataMemoryCache();
+      const data = await getReaderData(versionId);
+      assert.equal(data.selectedVersionId, versionId);
+      return Object.fromEntries(
+        data.fragments.map((fragment) => [
+          fragment.stableId,
+          fragment.blocks.map((block) => `${block.title}: ${block.text}`),
+        ]),
+      );
+    };
+
+    await prisma.law.deleteMany({ where: { slug: PUBLIC_LAW_SLUG } });
+    try {
+      const law = await prisma.law.create({
+        data: { slug: PUBLIC_LAW_SLUG, number: "63-ФЗ", title: "63-ФЗ" },
+      });
+      const oldTexts = { [KEPT]: "Норма без изменений.", [REWORDED]: "Норма до правки.", [REMOVED]: "Исключаемая норма." };
+      const before = await addVersion(law.id, "edition-before", "2024-03-01T00:00:00Z", oldTexts);
+      await prisma.law.update({ where: { id: law.id }, data: { currentVersionId: before.id } });
+      for (const { id: fragmentId, stableId } of before.fragments) {
+        await prisma.plainExplanation.createMany({
+          data: [
+            { fragmentId, text: `О ${stableId}.`, status: "published" },
+            { fragmentId, text: "ЧЕРНОВИК", status: "draft" },
+          ],
+        });
+        await prisma.expertComment.create({
+          data: { fragmentId, expertName: "Эксперт", text: "Комментарий.", status: "published" },
+        });
+        await prisma.issue.create({
+          data: { fragmentId, type: "other", title: "Спор", description: "Описание.", status: "confirmed" },
+        });
+        await prisma.proposedRevision.create({
+          data: { fragmentId, originalText: "Было", proposedText: "Предложение.", rationale: "Затем", status: "accepted" },
+        });
+      }
+      const plainBlocks = (stableId: string) => [
+        `Простыми словами: О ${stableId}.`,
+        "Комментарии экспертов: Эксперт: Комментарий.",
+        "Ошибки и спорные места: [low] Спор: Описание.",
+        "Предложенная редакция: Предложение.",
+      ];
+      const asWritten = { [KEPT]: plainBlocks(KEPT), [REWORDED]: plainBlocks(REWORDED), [REMOVED]: plainBlocks(REMOVED) };
+      assert.deepEqual(await materialsIn(before.id), asWritten);
+
+      const after = await addVersion(law.id, "edition-after", "2025-06-01T00:00:00Z", {
+        [KEPT]: "Норма без изменений.",
+        [REWORDED]: "Норма после правки.",
+      });
+      // Imported but not current yet: the reworded norm has nothing written for its new text.
+      assert.deepEqual(await materialsIn(after.id), { [KEPT]: plainBlocks(KEPT), [REWORDED]: [] });
+
+      await prisma.law.update({ where: { id: law.id }, data: { currentVersionId: after.id } });
+      const note =
+        "\n(Написано для редакции: ред. от edition-before, действует с 01.03.2024. С тех пор текст нормы изменился.)";
+      assert.deepEqual(await materialsIn(after.id), {
+        [KEPT]: plainBlocks(KEPT),
+        [REWORDED]: plainBlocks(REWORDED).map((block) => block + note),
+      });
+      assert.deepEqual(await materialsIn(before.id), asWritten, "the past edition keeps its materials");
+
+      const exported = buildMarkdownExport((await getMarkdownExportData())!);
+      assert.match(exported, /О 63fz\.article_1\./);
+      assert.equal(exported.match(/Написано для редакции: ред\. от edition-before/g)?.length, 4);
+      assert.doesNotMatch(exported, /ЧЕРНОВИК/);
+
+      // The administration counts and opens them from the current edition too.
+      const listed = (await getAdminFragments()).map((fragment) => [fragment.stableId, fragment.explanationCount]);
+      assert.deepEqual(listed, [[KEPT, 2], [REWORDED, 2]]);
+      const oldRow = (stableId: string) => before.fragments.find((item) => item.stableId === stableId)!.id;
+      const newRow = after.fragments.find((item) => item.stableId === REWORDED)!.id;
+      assert.equal(await findCurrentFragmentId(oldRow(REWORDED)), newRow);
+      assert.equal(await findCurrentFragmentId(oldRow(REMOVED)), null);
+      const details = await getAdminFragmentDetails(newRow);
+      assert.deepEqual(
+        [details!.isRemovedFromCurrent, details!.plainExplanations.map((item) => item.writtenForLabel)],
+        [false, Array(2).fill("Ред. от edition-before, действует с 01.03.2024")],
+      );
+      assert.equal((await getAdminFragmentDetails(oldRow(REMOVED)))!.isRemovedFromCurrent, true);
+    } finally {
+      await prisma.law.deleteMany({ where: { slug: PUBLIC_LAW_SLUG } });
+      clearReaderDataMemoryCache();
+      await prisma.$disconnect();
+    }
+  },
+);
+
 // Kept in this file on purpose: test files run in parallel, and every integration test destroys
 // and recreates the same `63fz` law in the one disposable database.
 test(

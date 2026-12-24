@@ -1,9 +1,13 @@
 import { lawVersionOrderByDescending } from "@/lib/law-version-order";
 import { PUBLIC_LAW_SLUG, PUBLIC_VERSION_STATUSES } from "@/lib/law-scope";
+import { formatRewordedNote, loadPublicMaterials, selectNormMaterials } from "@/lib/norm-materials";
 import { PUBLIC_READER_STATUSES } from "@/lib/publication-policy";
 import { prisma } from "@/lib/prisma";
 import { makeSafeSourceLink, parseSafeSourceLinks } from "@/lib/source-links";
 import { formatVersionLabel } from "@/lib/version-label";
+
+/** Set when the norm was reworded after the material was written. */
+type WrittenFor = { writtenForLabel?: string | null };
 
 export type MarkdownExportFragment = {
   stableId: string;
@@ -11,10 +15,10 @@ export type MarkdownExportFragment = {
   type: string;
   title: string;
   text: string;
-  plainExplanations: Array<{ text: string; authorName: string | null; origin?: string }>;
-  expertComments: Array<{ expertName: string; expertTitle: string | null; text: string; kind?: string; origin?: string }>;
-  issues: Array<{ severity: string; title: string; description: string }>;
-  proposedRevisions: Array<{ proposedText: string; rationale: string }>;
+  plainExplanations: Array<{ text: string; authorName: string | null; origin?: string } & WrittenFor>;
+  expertComments: Array<{ expertName: string; expertTitle: string | null; text: string; kind?: string; origin?: string } & WrittenFor>;
+  issues: Array<{ severity: string; title: string; description: string } & WrittenFor>;
+  proposedRevisions: Array<{ proposedText: string; rationale: string } & WrittenFor>;
   changeExplanations: Array<{
     fromVersionLabel: string;
     toVersionLabel: string;
@@ -45,10 +49,6 @@ type DbFragment = {
   type: string;
   title: string | null;
   text: string;
-  plainExplanations: Array<{ text: string; authorName: string | null; origin: string }>;
-  expertComments: Array<{ expertName: string; expertTitle: string | null; text: string; kind: string; origin: string }>;
-  issues: Array<{ severity: string; title: string; description: string }>;
-  proposedRevisions: Array<{ proposedText: string; rationale: string }>;
 };
 
 export async function getMarkdownExportData(versionId?: string): Promise<MarkdownExportData | null> {
@@ -84,34 +84,15 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
   const fragments = await prisma.lawFragment.findMany({
     where: { lawVersionId: selectedVersion.id },
     orderBy: { order: "asc" },
-    include: {
-      plainExplanations: {
-        where: { status: PUBLIC_READER_STATUSES.plainExplanation },
-        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
-        select: { authorName: true, text: true, origin: true },
-      },
-      expertComments: {
-        where: { status: PUBLIC_READER_STATUSES.expertComment },
-        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
-        select: { expertName: true, expertTitle: true, text: true, kind: true, origin: true },
-      },
-      issues: {
-        where: { status: PUBLIC_READER_STATUSES.issue },
-        orderBy: [{ severity: "desc" }, { updatedAt: "desc" }, { id: "asc" }],
-        select: { description: true, severity: true, title: true },
-      },
-      proposedRevisions: {
-        where: { status: PUBLIC_READER_STATUSES.proposedRevision },
-        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
-        select: { proposedText: true, rationale: true },
-      },
-    },
   });
 
   if (fragments.length === 0) {
     return null;
   }
 
+  const now = new Date();
+  const isCurrent = selectedVersion.id === law.currentVersionId;
+  const materials = await loadPublicMaterials(law.id);
   const displayFragments = removeAggregateArticleFragments(fragments);
   const displayStableIds = displayFragments.map((fragment) => fragment.stableId);
   const changeExplanations = await prisma.fragmentChangeExplanation.findMany({
@@ -131,7 +112,6 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
     string,
     MarkdownExportFragment["changeExplanations"]
   >();
-  const now = new Date();
 
   for (const explanation of changeExplanations) {
     const current = changeExplanationsByStableId.get(explanation.stableId) ?? [];
@@ -160,7 +140,7 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
     lawTitle: law.title,
     versionLabel: formatVersionLabel(selectedVersion.title, selectedVersion.effectiveDate, now),
     versionId: selectedVersion.id,
-    isCurrent: selectedVersion.id === law.currentVersionId,
+    isCurrent,
     effectiveDate: formatDate(selectedVersion.effectiveDate),
     sourceName: selectedVersion.sourceName,
     sourceUrl: makeSafeSourceLink(selectedVersion.sourceUrl, selectedVersion.sourceName)?.href ?? null,
@@ -172,10 +152,7 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
       type: fragment.type,
       title: formatFragmentTitle(fragment.title, fragment.stableId),
       text: fragment.text,
-      plainExplanations: fragment.plainExplanations,
-      expertComments: fragment.expertComments,
-      issues: fragment.issues,
-      proposedRevisions: fragment.proposedRevisions,
+      ...selectNormMaterials(materials, fragment, selectedVersion, { isCurrent, now }),
       changeExplanations: changeExplanationsByStableId.get(fragment.stableId) ?? [],
     })),
   };
@@ -232,6 +209,7 @@ function appendFragment(lines: string[], fragment: MarkdownExportFragment) {
       if (explanation.authorName) {
         lines.push(`  Автор: ${escapeMarkdownInline(explanation.authorName)}`);
       }
+      appendRewordedNote(lines, explanation);
     }
   }
 
@@ -244,6 +222,7 @@ function appendFragment(lines: string[], fragment: MarkdownExportFragment) {
       const expertTitle = comment.expertTitle ? `, ${comment.expertTitle}` : "";
       lines.push("");
       lines.push(`- ${escapeMarkdownInline(comment.expertName)}${escapeMarkdownInline(expertTitle)}: ${formatParagraph(comment.text)}`);
+      appendRewordedNote(lines, comment);
     }
   }
   if (recommendations.length > 0) {
@@ -251,6 +230,7 @@ function appendFragment(lines: string[], fragment: MarkdownExportFragment) {
     for (const item of recommendations) {
       const title=item.expertTitle?`, ${item.expertTitle}`:"";
       lines.push("", `- ${escapeMarkdownInline(item.expertName)}${escapeMarkdownInline(title)}: ${formatParagraph(item.text)}`);
+      appendRewordedNote(lines, item);
     }
   }
 
@@ -260,6 +240,7 @@ function appendFragment(lines: string[], fragment: MarkdownExportFragment) {
     for (const issue of fragment.issues) {
       lines.push("");
       lines.push(`- ${escapeMarkdownInline(issue.title)} (${escapeMarkdownInline(issue.severity)}): ${formatParagraph(issue.description)}`);
+      appendRewordedNote(lines, issue);
     }
   }
 
@@ -293,10 +274,17 @@ function appendFragment(lines: string[], fragment: MarkdownExportFragment) {
       lines.push(formatParagraph(revision.proposedText));
       lines.push("");
       lines.push(`Обоснование: ${formatParagraph(revision.rationale)}`);
+      appendRewordedNote(lines, revision);
     }
   }
 
   lines.push("");
+}
+
+function appendRewordedNote(lines: string[], { writtenForLabel }: WrittenFor) {
+  if (writtenForLabel) {
+    lines.push(`  ${escapeMarkdownInline(formatRewordedNote(writtenForLabel))}`);
+  }
 }
 
 function appendOptionalNestedLine(lines: string[], label: string, value: string | null) {

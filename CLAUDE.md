@@ -69,6 +69,9 @@ integration test against a disposable database), db:ops:check and build.
 - **`stableId` is the identity of a fragment across editions.** Explanations and feedback reference
   it by string, not by foreign key, so a change to ID generation silently corrupts history. Read
   `docs/STABLE-ID.md` before touching the importer's ID generation.
+- **An editorial material belongs to the norm, not to the row its `fragmentId` names.** That row only
+  records the wording the author had in view. Read materials through `src/lib/norm-materials.ts`; a
+  query by `fragmentId` loses them all when the next edition becomes current.
 - **Base-path trap, bitten in both directions.** `router.push()` / `router.replace()` take the
   bare pathname because Next prepends the base path; a raw `<a href>` must go through
   `buildReaderHref()` or it leaves the app. Never hardcode `/63fz`: use `src/lib/base-path.ts`.

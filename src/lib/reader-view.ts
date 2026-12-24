@@ -25,6 +25,8 @@ export type ChangeFilters = {
 };
 
 export type ReaderQuery = {
+  /** Edition asked for in the address; null means the current one. */
+  version: string | null;
   mode: ReaderViewMode;
   node: string | null;
   search: string;
@@ -80,12 +82,15 @@ export type ReaderView = Omit<ReaderData, "fragments"> & {
   pagination: ReaderPagination | null;
   /** Set when focus mode asks for a node this edition does not have. */
   missingNode: MissingNode | null;
+  /** The address names an edition that is not here; another one is shown and the page must say so. */
+  isRequestedVersionMissing: boolean;
 };
 
 type RawSearchParams = Record<string, string | string[] | undefined>;
 
 export function parseReaderQuery(params: RawSearchParams): ReaderQuery {
   return {
+    version: readParam(params, "version") || null,
     mode: readParam(params, "mode") === "focus" ? "focus" : "feed",
     node: readParam(params, "node") || null,
     search: readParam(params, "q"),
@@ -140,6 +145,8 @@ export function buildReaderView(readerData: ReaderData, query: ReaderQuery): Rea
     pagination,
     missingNode:
       query.mode === "focus" && query.node ? findMissingNode(readerData, query.node) : null,
+    isRequestedVersionMissing:
+      !readerData.isDemo && query.version !== null && query.version !== readerData.selectedVersionId,
   };
 }
 

@@ -14,6 +14,12 @@ import {
 } from "@/lib/reader-cache";
 import { extractLawReferences, type LawReference } from "@/lib/law-references";
 import {
+  formatRewordedNote,
+  loadPublicMaterials,
+  selectNormMaterials,
+  type NormMaterials,
+} from "@/lib/norm-materials";
+import {
   makeSafeSourceLink,
   parseSafeSourceLinks,
   type SafeSourceLink,
@@ -26,7 +32,6 @@ import {
 import { formatVersionLabel, getNextEffectiveTime, isNotYetInForce } from "@/lib/version-label";
 
 type FragmentChangeStatus = "current" | "unchanged" | "changed" | "deleted";
-type CommentarySource = "selected" | "current" | "none";
 
 export type ReaderChangeHistoryEntry = {
   changeId: string;
@@ -63,7 +68,6 @@ export type ReaderFragment = {
   title: string;
   text: string;
   changeStatus: FragmentChangeStatus;
-  commentarySource: CommentarySource;
   changeHistory: ReaderChangeHistoryEntry[];
   blocks: ReaderCommentBlock[];
   /** References to other federal laws, extracted from this fragment's official text only. */
@@ -110,12 +114,8 @@ export type ReaderData = {
 
 type ReaderDbFragment = {
   anchor: string;
-  expertComments: Array<{ expertName: string; expertTitle: string | null; text: string; kind: string; origin: string; sourceLinks: string | null }>;
   id: string;
-  issues: Array<{ severity: string; title: string; description: string }>;
   parentId: string | null;
-  plainExplanations: Array<{ authorName: string | null; text: string; origin: string; sourceLinks: string | null }>;
-  proposedRevisions: Array<{ proposedText: string }>;
   stableId: string;
   text: string;
   title: string | null;
@@ -170,25 +170,6 @@ type ReaderLawRecord = {
 
 const readerDataCache = new BoundedMemoryCache<ReaderCacheEntry>();
 let lastReaderCacheMarker: number | null = null;
-
-const fragmentInclude = Prisma.validator<Prisma.LawFragmentInclude>()({
-  plainExplanations: {
-    where: { status: PUBLIC_READER_STATUSES.plainExplanation },
-    orderBy: { updatedAt: "desc" },
-  },
-  expertComments: {
-    where: { status: PUBLIC_READER_STATUSES.expertComment },
-    orderBy: { updatedAt: "desc" },
-  },
-  issues: {
-    where: { status: PUBLIC_READER_STATUSES.issue },
-    orderBy: [{ severity: "desc" }, { updatedAt: "desc" }],
-  },
-  proposedRevisions: {
-    where: { status: PUBLIC_READER_STATUSES.proposedRevision },
-    orderBy: { updatedAt: "desc" },
-  },
-});
 
 export async function getReaderData(requestedVersionId?: string): Promise<ReaderData> {
   if (!process.env.DATABASE_URL) {
@@ -343,7 +324,6 @@ async function getReaderDataFromDatabase(
   const fragments = await prisma.lawFragment.findMany({
     where: { lawVersionId: selectedVersion.id },
     orderBy: { order: "asc" },
-    include: fragmentInclude,
   });
 
   if (fragments.length === 0) {
@@ -355,7 +335,6 @@ async function getReaderDataFromDatabase(
       ? await prisma.lawFragment.findMany({
           where: { lawVersionId: currentVersion.id },
           orderBy: { order: "asc" },
-          include: fragmentInclude,
         })
       : fragments;
   const stableIdsById = new Map(fragments.map((fragment) => [fragment.id, fragment.stableId]));
@@ -364,7 +343,7 @@ async function getReaderDataFromDatabase(
   );
   const displayFragments = selectDisplayFragments(fragments);
   const displayStableIds = displayFragments.map((fragment) => fragment.stableId);
-  const [historyVersions, changeExplanations] = await Promise.all([
+  const [historyVersions, changeExplanations, materials] = await Promise.all([
     prisma.lawVersion.findMany({
       where: {
         id: { in: versions.map((version) => version.id) },
@@ -395,6 +374,7 @@ async function getReaderDataFromDatabase(
         toVersion: { lawId: law.id },
       },
     }),
+    loadPublicMaterials(law.id),
   ]);
   const changeHistoriesByStableId = buildChangeHistoriesByStableId(
     historyVersions,
@@ -427,6 +407,10 @@ async function getReaderDataFromDatabase(
         currentFragment: currentFragmentsByStableId.get(fragment.stableId) ?? null,
         currentVersionId: currentVersion?.id ?? null,
         fragment,
+        materials: selectNormMaterials(materials, fragment, selectedVersion, {
+          isCurrent: selectedVersion.id === currentVersion?.id,
+          now,
+        }),
         changeHistory: changeHistoriesByStableId.get(fragment.stableId) ?? [],
         selectedVersionId: selectedVersion?.id ?? null,
         stableIdsById,
@@ -491,7 +475,6 @@ function getDemoReaderData(): ReaderData {
         title: "Статья 1. Сфера действия",
         text: "DEMO DATA: здесь будет неизменяемый официальный текст выбранной версии закона.",
         changeStatus: "current",
-        commentarySource: "selected",
         changeHistory: [],
         blocks: [],
         references: [],
@@ -504,7 +487,6 @@ function getDemoReaderData(): ReaderData {
         title: "Статья 2, часть 1. Основные понятия",
         text: "DEMO DATA: фрагмент нужен только для проверки структуры, якорей и двухколоночного интерфейса.",
         changeStatus: "current",
-        commentarySource: "selected",
         changeHistory: [],
         blocks: [],
         references: [],
@@ -524,6 +506,7 @@ function mapReaderFragment({
   currentVersionId,
   changeHistory,
   fragment,
+  materials,
   selectedVersionId,
   stableIdsById,
 }: {
@@ -531,13 +514,12 @@ function mapReaderFragment({
   currentVersionId: string | null;
   changeHistory: ReaderChangeHistoryEntry[];
   fragment: ReaderDbFragment;
+  materials: NormMaterials;
   selectedVersionId: string | null;
   stableIdsById: Map<string, string>;
 }): ReaderFragment {
   const isCurrentVersion = Boolean(currentVersionId && selectedVersionId === currentVersionId);
   const changeStatus = getFragmentChangeStatus(fragment, currentFragment, isCurrentVersion);
-  const commentaryFragment = changeStatus === "unchanged" && currentFragment ? currentFragment : fragment;
-  const commentarySource = getCommentarySource(fragment, commentaryFragment, changeStatus);
 
   return {
     id: fragment.anchor,
@@ -547,9 +529,8 @@ function mapReaderFragment({
     title: formatFragmentTitle(fragment.title, fragment.stableId),
     text: fragment.text,
     changeStatus,
-    commentarySource,
     changeHistory,
-    blocks: buildCommentBlocks(commentaryFragment),
+    blocks: buildCommentBlocks(materials),
     // Official text only: editorial blocks must never contribute reader-facing references.
     references: extractLawReferences(fragment.text),
   };
@@ -667,19 +648,19 @@ function transitionKey({
 
 const compareVersionsAscending = compareLawVersionsChronologically;
 
-function buildCommentBlocks(fragment: ReaderDbFragment): ReaderCommentBlock[] {
+function buildCommentBlocks(materials: NormMaterials): ReaderCommentBlock[] {
   const blocks: ReaderCommentBlock[] = [];
 
-  if (fragment.plainExplanations.length > 0) {
+  if (materials.plainExplanations.length > 0) {
     blocks.push({
       title: "Простыми словами",
-      text: formatPlainExplanations(fragment.plainExplanations),
-      sourceLinks: collectSourceLinks(fragment.plainExplanations),
+      text: formatPlainExplanations(materials.plainExplanations),
+      sourceLinks: collectSourceLinks(materials.plainExplanations),
     });
   }
 
-  const expertComments = fragment.expertComments.filter((item) => item.kind === "comment");
-  const recommendations = fragment.expertComments.filter((item) => item.kind === "recommendation");
+  const expertComments = materials.expertComments.filter((item) => item.kind === "comment");
+  const recommendations = materials.expertComments.filter((item) => item.kind === "recommendation");
   if (expertComments.length > 0) {
     blocks.push({
       title: "Комментарии экспертов",
@@ -695,19 +676,19 @@ function buildCommentBlocks(fragment: ReaderDbFragment): ReaderCommentBlock[] {
     });
   }
 
-  if (fragment.issues.length > 0) {
+  if (materials.issues.length > 0) {
     blocks.push({
       title: "Ошибки и спорные места",
-      text: formatIssues(fragment.issues),
+      text: formatIssues(materials.issues),
       sourceLinks: [],
     });
   }
 
-  const proposedRevision = fragment.proposedRevisions[0];
+  const proposedRevision = materials.proposedRevisions[0];
   if (proposedRevision) {
     blocks.push({
       title: "Предложенная редакция",
-      text: proposedRevision.proposedText,
+      text: withRewordedNote(proposedRevision.proposedText, proposedRevision),
       sourceLinks: [],
     });
   }
@@ -735,31 +716,6 @@ function getFragmentChangeStatus(
   return normalizeForComparison(fragment.text) === normalizeForComparison(currentFragment.text)
     ? "unchanged"
     : "changed";
-}
-
-function getCommentarySource(
-  fragment: ReaderDbFragment,
-  commentaryFragment: ReaderDbFragment,
-  changeStatus: FragmentChangeStatus,
-): CommentarySource {
-  if (changeStatus === "unchanged" && commentaryFragment.id !== fragment.id) {
-    return "current";
-  }
-
-  if (hasAnyCommentary(commentaryFragment)) {
-    return "selected";
-  }
-
-  return "none";
-}
-
-function hasAnyCommentary(fragment: ReaderDbFragment) {
-  return (
-    fragment.plainExplanations.length > 0 ||
-    fragment.expertComments.length > 0 ||
-    fragment.issues.length > 0 ||
-    fragment.proposedRevisions.length > 0
-  );
 }
 
 function summarizeChanges(
@@ -874,18 +830,23 @@ function formatFragmentTitle(title: string | null, stableId: string) {
   return title?.trim() || stableId;
 }
 
-function formatPlainExplanations(explanations: Array<{ authorName: string | null; text: string; origin: string }>) {
+/** Appended to the material itself: one block may hold several, written for different editions. */
+function withRewordedNote(text: string, { writtenForLabel }: { writtenForLabel: string | null }) {
+  return writtenForLabel ? `${text}\n(${formatRewordedNote(writtenForLabel)})` : text;
+}
+
+function formatPlainExplanations(explanations: NormMaterials["plainExplanations"]) {
   if (explanations.length === 0) {
     return "Пояснение пока не добавлено.";
   }
 
   return explanations
-    .map((explanation) => `${explanation.authorName ? `${explanation.authorName}: ` : ""}${explanation.text}${explanation.origin === "ai_assisted" ? "\n(ИИ использован при подготовке; материал проверен и опубликован экспертом.)" : ""}`)
+    .map((explanation) => withRewordedNote(`${explanation.authorName ? `${explanation.authorName}: ` : ""}${explanation.text}${explanation.origin === "ai_assisted" ? "\n(ИИ использован при подготовке; материал проверен и опубликован экспертом.)" : ""}`, explanation))
     .join("\n\n");
 }
 
 function formatExpertComments(
-  comments: Array<{ expertName: string; expertTitle: string | null; text: string; origin: string }>,
+  comments: NormMaterials["expertComments"],
 ) {
   if (comments.length === 0) {
     return "Пока не добавлено.";
@@ -894,19 +855,21 @@ function formatExpertComments(
   return comments
     .map((comment) => {
       const title = comment.expertTitle ? `, ${comment.expertTitle}` : "";
-      return `${comment.expertName}${title}: ${comment.text}${comment.origin === "ai_assisted" ? "\n(ИИ использован при подготовке; материал проверен и опубликован экспертом.)" : ""}`;
+      return withRewordedNote(`${comment.expertName}${title}: ${comment.text}${comment.origin === "ai_assisted" ? "\n(ИИ использован при подготовке; материал проверен и опубликован экспертом.)" : ""}`, comment);
     })
     .join("\n\n");
 }
 
 function formatIssues(
-  issues: Array<{ severity: string; title: string; description: string }>,
+  issues: NormMaterials["issues"],
 ) {
   if (issues.length === 0) {
     return "Пока не добавлено.";
   }
 
   return issues
-    .map((issue) => `[${issue.severity}] ${issue.title}: ${issue.description}`)
+    .map((issue) =>
+      withRewordedNote(`[${issue.severity}] ${issue.title}: ${issue.description}`, issue),
+    )
     .join("\n\n");
 }
