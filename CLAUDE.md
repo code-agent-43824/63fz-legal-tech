@@ -109,7 +109,10 @@ integration test against a disposable database), db:ops:check and build.
   exported action, a `"use server"` file or a route it does not know.
 - **An edition takes effect by its date, not by import.** The importer refuses `--set-current` for
   an edition whose effective date is ahead, and such an edition does not become current on its
-  own when the date comes: the operator re-runs the importer with `--set-current` then.
+  own when the date comes: the operator re-runs the importer with `--set-current` then
+  (`docs/OPERATIONS.md`, "Новая редакция закона"). Until that run `awaitsSwitch` in
+  `src/lib/version-label.ts` makes the reader say that a newer edition is in force. The importer never
+  goes back to an older edition: that is one SQL update plus the cache marker.
 - **Without `DATABASE_URL` the app serves clearly marked DEMO DATA**, so builds stay deterministic.
   On production, `DEMO DATA` in the page means `DATABASE_URL` is missing or the database holds no
   public 63-FZ version with fragments; a database that does not answer gives an error page instead.

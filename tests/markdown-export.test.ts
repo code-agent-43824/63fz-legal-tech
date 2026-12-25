@@ -24,7 +24,7 @@ function makeExportData(): MarkdownExportData {
     lawTitle: "Федеральный закон 63-ФЗ",
     versionLabel: "Ред. от 2025-07-31, действует с 01.03.2026",
     versionId: "63fz-current-2025-07-31",
-    isCurrent: true,
+    versionStatus: "текущая",
     effectiveDate: "01.03.2026",
     sourceName: "Контур.Норматив",
     sourceUrl: "https://normativ.kontur.ru/document?documentId=504436&moduleId=1",

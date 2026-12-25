@@ -1,5 +1,9 @@
 import { Prisma } from "@prisma/client";
-import { getTransitionChangeType, normalizeForComparison } from "@/lib/change-history";
+import {
+  findAmendingLaws,
+  getTransitionChangeType,
+  normalizeForComparison,
+} from "@/lib/change-history";
 import {
   compareLawVersionsChronologically,
   lawVersionOrderByAscending,
@@ -30,7 +34,7 @@ import {
   buildTextDiffSummary,
   type DiffSegment,
 } from "@/lib/text-diff";
-import { formatVersionLabel, getNextEffectiveTime, isNotYetInForce } from "@/lib/version-label";
+import { awaitsSwitch, formatVersionLabel, getNextEffectiveTime, isNotYetInForce } from "@/lib/version-label";
 
 type FragmentChangeStatus = "current" | "unchanged" | "changed" | "deleted";
 
@@ -110,6 +114,8 @@ export type ReaderVersion = {
   isCurrent: boolean;
   /** Takes effect after the moment the snapshot was built. */
   notYetInForce: boolean;
+  /** Has taken effect, but the operator has not made it current yet. */
+  awaitsSwitch: boolean;
 };
 
 export type ReaderData = {
@@ -432,6 +438,7 @@ async function getReaderDataFromDatabase(
       status: version.status,
       isCurrent: version.id === currentVersion?.id,
       notYetInForce: isNotYetInForce(version.effectiveDate, now),
+      awaitsSwitch: awaitsSwitch(version.effectiveDate, currentVersion?.effectiveDate ?? null, now),
     })),
     selectedVersionId: selectedVersion?.id ?? null,
     currentVersionId: currentVersion?.id ?? null,
@@ -661,25 +668,6 @@ function buildChangeHistoriesByStableId(
   }
 
   return histories;
-}
-
-/**
- * The laws the source names on the new wording and did not name on the old one. A norm that came
- * together with its whole article or part usually has no note of its own: the note is on the heading.
- */
-export function findAmendingLaws(
-  stableId: string,
-  previous: Map<string, Pick<ReaderHistoryFragment, "amendedBy">>,
-  next: Map<string, Pick<ReaderHistoryFragment, "amendedBy">>,
-): string[] {
-  const known = previous.get(stableId);
-  const laws = (next.get(stableId)?.amendedBy ?? []).filter((law) => !known?.amendedBy.includes(law));
-  if (laws.length > 0 || known || !next.has(stableId)) {
-    return laws;
-  }
-
-  const parent = stableId.slice(0, stableId.lastIndexOf("."));
-  return next.has(parent) && !previous.has(parent) ? findAmendingLaws(parent, previous, next) : [];
 }
 
 /** The headings stand in for the articles whose text was not loaded: their title and notes matter. */

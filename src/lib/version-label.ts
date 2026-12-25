@@ -12,6 +12,24 @@ export function isNotYetInForce(effectiveDate: Date | string | null, now: Date) 
   return !Number.isNaN(time) && time > now.getTime();
 }
 
+/**
+ * In force by its date while an older edition is still marked current. The operator switches the
+ * current edition by hand (`docs/OPERATIONS.md`), so until then the reader must not call the new text
+ * historical nor the old one current.
+ */
+export function awaitsSwitch(
+  effectiveDate: Date | string | null,
+  currentEffectiveDate: Date | string | null,
+  now: Date,
+) {
+  return (
+    effectiveDate !== null &&
+    currentEffectiveDate !== null &&
+    !isNotYetInForce(effectiveDate, now) &&
+    new Date(effectiveDate).getTime() > new Date(currentEffectiveDate).getTime()
+  );
+}
+
 export function formatVersionLabel(title: string, effectiveDate: Date | null, now: Date) {
   const titleDate = title.match(/ред\.\s+от\s+([^)]+)/i)?.[1];
   const effective = effectiveDate

@@ -91,6 +91,8 @@ export function LawReader({ view }: { view: ReaderView }) {
     () => view.versions.find((version) => version.id === view.selectedVersionId) ?? null,
     [view.selectedVersionId, view.versions],
   );
+  // The list runs from the newest edition down.
+  const newerVersion = view.versions.find((version) => version.awaitsSwitch) ?? null;
   const currentVersion = useMemo(
     () => view.versions.find((version) => version.id === view.currentVersionId) ?? null,
     [view.currentVersionId, view.versions],
@@ -396,7 +398,7 @@ export function LawReader({ view }: { view: ReaderView }) {
               view.versions.map((version) => (
                 <option key={version.id} value={version.id}>
                   {version.label}
-                  {version.isCurrent ? " · текущая" : ""}
+                  {version.isCurrent && !newerVersion ? " · текущая" : ""}
                 </option>
               ))
             ) : (
@@ -447,6 +449,7 @@ export function LawReader({ view }: { view: ReaderView }) {
         changeSummary={view.changeSummary}
         currentVersion={currentVersion}
         isRequestedVersionMissing={view.isRequestedVersionMissing}
+        newerVersion={newerVersion}
         selectedVersion={selectedVersion}
       />
 
@@ -557,7 +560,7 @@ export function LawReader({ view }: { view: ReaderView }) {
                     changeHref={getChangeHref}
                     group={group}
                     key={group.lines[0].fragment.id}
-                    notYetInForce={Boolean(selectedVersion?.notYetInForce)}
+                    isAheadOfCurrent={isAheadOfCurrent(selectedVersion)}
                     openHistory={hasChangeFilters}
                     permalink={getPermalink}
                     selectedChangeId={selectedChangeId}
@@ -896,23 +899,28 @@ function ReaderMetadata({
   changeSummary,
   currentVersion,
   isRequestedVersionMissing,
+  newerVersion,
   selectedVersion,
 }: {
   changeSummary: ReaderView["changeSummary"];
   currentVersion: ReaderVersion | null;
   isRequestedVersionMissing: boolean;
+  /** In force already, while an older edition is still the current one here. */
+  newerVersion: ReaderVersion | null;
   selectedVersion: ReaderVersion | null;
 }) {
-  const isCurrent = !selectedVersion || selectedVersion.isCurrent;
+  const isMarkedCurrent = !selectedVersion || selectedVersion.isCurrent;
+  const isCurrent = isMarkedCurrent && !newerVersion;
+  const isAhead = isAheadOfCurrent(selectedVersion);
   const notYetInForce = Boolean(selectedVersion?.notYetInForce);
   const effectiveDate = formatDate(selectedVersion?.effectiveDate);
   const checkedAt = formatDate(selectedVersion?.sourceRetrievedAt);
   const historyGap = findGapAfterVersion(selectedVersion?.id);
-  // The counts are taken from the selected edition towards the current one. For an edition not yet
-  // in force the change runs the other way: what the current edition lacks is being introduced,
+  // The counts are taken from the selected edition towards the current one. For an edition ahead of
+  // it the change runs the other way: what the current edition lacks is being introduced,
   // what only the current edition has is being removed.
   const { changed, deleted, introduced, unchanged } = changeSummary;
-  const comparison = notYetInForce
+  const comparison = isAhead
     ? `изменяется ${changed}, вводится ${deleted}, исключается ${introduced}, без изменений ${unchanged}`
     : `изменено ${changed}, введено ${introduced}, удалено ${deleted}, без изменений ${unchanged}`;
 
@@ -936,11 +944,15 @@ function ReaderMetadata({
               ? "Текущая редакция"
               : notYetInForce
                 ? "Не вступила в силу"
-                : "Историческая редакция"}
+                : selectedVersion?.awaitsSwitch
+                  ? "Вступила в силу"
+                  : isMarkedCurrent
+                    ? "Предыдущая редакция"
+                    : "Историческая редакция"}
           </strong>
           <span>
             {effectiveDate
-              ? `${notYetInForce ? "вступает в силу" : "действует с"} ${effectiveDate}`
+              ? `${notYetInForce ? "вступает в силу" : isMarkedCurrent && newerVersion ? "действовала с" : "действует с"} ${effectiveDate}`
               : "дата вступления не указана"}
           </span>
           <span className="wrap-anywhere min-w-0">
@@ -961,6 +973,17 @@ function ReaderMetadata({
           {checkedAt ? <span>проверено {checkedAt}</span> : null}
           <span>сводный текст, не официальная публикация</span>
         </p>
+        {newerVersion && newerVersion.id !== selectedVersion?.id ? (
+          <p className="wrap-anywhere mt-1" role="alert">
+            <strong>С {formatDate(newerVersion.effectiveDate)} действует новая редакция.</strong>{" "}
+            <a
+              className="underline underline-offset-4"
+              href={buildReaderHref("/", new URLSearchParams({ version: newerVersion.id }), "")}
+            >
+              Открыть её текст
+            </a>
+          </p>
+        ) : null}
         {historyGap ? (
           <p className="wrap-anywhere mt-1">
             До следующей редакции из списка закон меняли ещё несколько раз, этих редакций здесь нет:{" "}
@@ -968,10 +991,10 @@ function ReaderMetadata({
             этот текст может быть неверным.
           </p>
         ) : null}
-        {!isCurrent && currentVersion ? (
+        {!isMarkedCurrent && currentVersion ? (
           <p className="wrap-anywhere mt-1">
-            Текущая: {lowerFirst(currentVersion.label)}.{" "}
-            {notYetInForce ? "Этой редакцией фрагментов" : "С тех пор фрагментов"}: {comparison}.
+            {newerVersion ? "Для сравнения" : "Текущая"}: {lowerFirst(currentVersion.label)}.{" "}
+            {isAhead ? "Этой редакцией фрагментов" : "С тех пор фрагментов"}: {comparison}.
           </p>
         ) : null}
       </div>
@@ -1055,8 +1078,8 @@ type FragmentProps = {
     fragment: ReaderFragment,
     entry: ReaderFragment["changeHistory"][number],
   ) => string;
-  /** The selected edition takes effect later than now. */
-  notYetInForce: boolean;
+  /** The selected edition comes after the current one, so the difference is its own doing. */
+  isAheadOfCurrent: boolean;
   /** The reader asked for changes, so they are shown unfolded. */
   openHistory: boolean;
   /** Base-path-prefixed link that opens this node on its feed page, in this edition. */
@@ -1133,13 +1156,13 @@ function LawPreamble({ fragment }: { fragment: ReaderFragment }) {
 function FragmentText({
   changeHref,
   line: { fragment, level, place },
-  notYetInForce,
+  isAheadOfCurrent,
   openHistory,
   permalink,
   selectedChangeId,
 }: FragmentProps & { line: FragmentLine }) {
   const { body, gap, number } = splitFragmentNumber(fragment.text);
-  const difference = formatDifference(fragment.changeStatus, notYetInForce);
+  const difference = formatDifference(fragment.changeStatus, isAheadOfCurrent);
 
   return (
     <div
@@ -1448,14 +1471,19 @@ function SourceLinks({ links }: { links: ReaderFragment["changeHistory"][number]
   );
 }
 
-function formatDifference(status: ReaderFragment["changeStatus"], notYetInForce: boolean) {
+/** Not in force yet, or in force and waiting for the operator to make it current. */
+function isAheadOfCurrent(version: ReaderVersion | null) {
+  return Boolean(version?.notYetInForce || version?.awaitsSwitch);
+}
+
+function formatDifference(status: ReaderFragment["changeStatus"], isAhead: boolean) {
   // "deleted" means the current edition lacks the fragment: removed later for a past edition,
-  // being introduced for an edition not yet in force.
+  // being introduced for an edition that comes after the current one.
   if (status === "changed") {
-    return notYetInForce ? "Изменяется этой редакцией" : "В текущей редакции изменено";
+    return isAhead ? "Изменяется этой редакцией" : "В текущей редакции изменено";
   }
   if (status === "deleted") {
-    return notYetInForce ? "Вводится этой редакцией" : "В текущей редакции удалено";
+    return isAhead ? "Вводится этой редакцией" : "В текущей редакции удалено";
   }
   return null;
 }

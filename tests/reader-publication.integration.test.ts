@@ -429,7 +429,14 @@ test(
       // Imported but not current yet: the reworded norm has nothing written for its new text.
       assert.deepEqual(await materialsIn(after.id), { [KEPT]: plainBlocks(KEPT), [REWORDED]: [] });
 
+      // In force by its date while the operator has not switched yet: the reader must know.
+      const waiting = async () =>
+        (await getReaderData()).versions.filter((version) => version.awaitsSwitch).map(({ id }) => id);
+      assert.deepEqual(await waiting(), [after.id]);
+
       await prisma.law.update({ where: { id: law.id }, data: { currentVersionId: after.id } });
+      clearReaderDataMemoryCache();
+      assert.deepEqual(await waiting(), []);
       const note =
         "\n(Написано для редакции: ред. от edition-before, действует с 01.03.2024. С тех пор текст нормы изменился.)";
       assert.deepEqual(await materialsIn(after.id), {

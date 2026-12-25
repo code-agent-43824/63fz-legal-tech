@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findAmendingLaws, findRenumberedNorms } from "../src/lib/law-data";
+import { findAmendingLaws } from "../src/lib/change-history";
+import { findRenumberedNorms } from "../src/lib/law-data";
 import {
+  compareEditions,
   hashSourceText,
   listEditorialContentOnRemovedFragments,
   parseLawHtml,
@@ -149,6 +151,25 @@ test("a misprinted number is corrected only where it is listed, and stops the im
   assert.equal(hashSourceText(parsed), sha256(parsed.fullText.replace("6) номер", "б) номер")));
 
   assert.equal(warningsOf(points(12, "другой текст;"), start).length, 2);
+});
+
+test("the report lists every change and points at one no law is named for", () => {
+  const norm = (stableId: string, text: string, amendedBy: string[] = [], type = "part") =>
+    ({ amendedBy, stableId, text, type }) as Parameters<typeof compareEditions>[0][number];
+  const law = "26.06.2026 N 210-ФЗ";
+  const { changes, ...counts } = compareEditions(
+    [norm("63fz.article_2", "а б в", [], "article"), norm("63fz.article_2.part_1", "а"), norm("63fz.article_2.part_2", "б"), norm("63fz.article_2.part_3", "в")],
+    [norm("63fz.article_2", "А Б", [], "article"), norm("63fz.article_2.part_1", "А", [law]), norm("63fz.article_2.part_2", "Б"), norm("63fz.article_13_1", "", [law], "article"), norm("63fz.article_13_1.part_1", "н")],
+  );
+
+  assert.deepEqual(counts, { added: 2, changed: 3, deleted: 1, unchanged: 0 });
+  assert.deepEqual(changes, [
+    `changed 63fz.article_2.part_1: ${law}`,
+    "changed 63fz.article_2.part_2: NO LAW NAMED IN THE SOURCE",
+    `added 63fz.article_13_1: ${law}`,
+    `added 63fz.article_13_1.part_1: ${law}`,
+    "deleted 63fz.article_2.part_3",
+  ]);
 });
 
 test("a reference of the law to its own part must have a target", () => {

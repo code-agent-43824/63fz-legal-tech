@@ -50,6 +50,10 @@ type MonitorState = {
   latestSourceHtmlSha256: string;
   latestVersionAlreadyImported: boolean;
   newRevisionAvailable: boolean;
+  /** Every edition after the current one that is not imported, the earliest first. */
+  pendingRevisions: SourceRevision[];
+  /** Laws the source says have amended this one, known before their consolidated text appears. */
+  signedAmendments: string[];
   knownVersionCount: number | null;
   previousCheck: {
     checkedAt: string;
@@ -71,18 +75,20 @@ async function main() {
   const revisions = parseSourceRevisions(html);
   const latestRevision = getLatestRevision(revisions);
   const databaseState = await getDatabaseState(latestRevision);
-  const newRevisionAvailable = getMonitorRevisionAvailability({
-    currentVersion: databaseState.currentVersion,
-    latestRevision,
-    latestVersionAlreadyImported: databaseState.latestVersionAlreadyImported,
-  });
+  const pendingRevisions = findPendingRevisions(
+    revisions,
+    databaseState.currentVersion,
+    databaseState.knownIdentities,
+  );
   const state: MonitorState = {
     checkedAt,
     currentVersion: databaseState.currentVersion,
     latestSourceRevision: latestRevision,
     latestSourceHtmlSha256: sha256(html),
     latestVersionAlreadyImported: databaseState.latestVersionAlreadyImported,
-    newRevisionAvailable,
+    newRevisionAvailable: pendingRevisions.length > 0,
+    pendingRevisions,
+    signedAmendments: parseSignedAmendments(html),
     knownVersionCount: databaseState.knownVersionCount,
     previousCheck: previousState
       ? {
@@ -184,6 +190,38 @@ export function parseSourceRevisions(html: string): SourceRevision[] {
   }));
 }
 
+/** The laws under "ИЗМЕНЕН" in the source's list of related documents, with the dates it gives. */
+export function parseSignedAmendments(html: string) {
+  const section = html.match(/>\s*ИЗМЕНЕН\s*<\/p>([\s\S]*?)<\/div>/i)?.[1] ?? "";
+  return [...section.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
+    .map((match) => match[1].replace(/<[^>]+>/g, "").replace(/&nbsp;|\s+/g, " ").trim())
+    .filter((text) => /-ФЗ/.test(text));
+}
+
+/**
+ * The source can list two future editions at once, as with the laws in force from 01.03.2027 and
+ * 01.09.2027. Looking at the last one alone would lose the earlier.
+ */
+export function findPendingRevisions(
+  revisions: SourceRevision[],
+  currentVersion: MonitorState["currentVersion"],
+  known: Array<SourceRevisionIdentity | null>,
+) {
+  // Without a database there is nothing to compare with: name only the last one.
+  if (!currentVersion) return [getLatestRevision(revisions)];
+  return revisions
+    .filter((revision) =>
+      getMonitorRevisionAvailability({
+        currentVersion,
+        latestRevision: revision,
+        latestVersionAlreadyImported: known.some((identity) =>
+          sourceIdentitiesMatch(getSourceRevisionIdentity(revision), identity),
+        ),
+      }),
+    )
+    .sort((left, right) => compareSourceRevisionsDescending(right, left));
+}
+
 export function getLatestRevision(revisions: SourceRevision[]) {
   if (revisions.length === 0) {
     throw new Error("No source revisions found.");
@@ -213,6 +251,7 @@ async function getDatabaseState(latestRevision: SourceRevision) {
     return {
       currentVersion: null,
       latestVersionAlreadyImported: false,
+      knownIdentities: [],
       knownVersionCount: null,
     };
   }
@@ -244,22 +283,21 @@ async function getDatabaseState(latestRevision: SourceRevision) {
         }
       : null;
     const latestIdentity = getSourceRevisionIdentity(latestRevision);
-    const latestVersionAlreadyImported = Boolean(
-      law?.versions.some((version) =>
-        sourceIdentitiesMatch(
-          latestIdentity,
-          getLawVersionSourceIdentity({
-            effectiveDate: version.effectiveDate?.toISOString().slice(0, 10) ?? null,
-            sourceUrl: version.sourceUrl,
-            title: version.title,
-          }),
-        ),
-      ),
+    const knownIdentities = (law?.versions ?? []).map((version) =>
+      getLawVersionSourceIdentity({
+        effectiveDate: version.effectiveDate?.toISOString().slice(0, 10) ?? null,
+        sourceUrl: version.sourceUrl,
+        title: version.title,
+      }),
+    );
+    const latestVersionAlreadyImported = knownIdentities.some((known) =>
+      sourceIdentitiesMatch(latestIdentity, known),
     );
 
     return {
       currentVersion,
       latestVersionAlreadyImported,
+      knownIdentities,
       knownVersionCount: law?.versions.length ?? 0,
     };
   } finally {
@@ -390,7 +428,18 @@ function formatMonitorReport(state: MonitorState) {
   const verdict = state.newRevisionAvailable
     ? "possible new revision found; run importer dry-run and review before any write"
     : "no newer revision detected";
-  const importCommand = `pnpm law:import:63fz -- --dry-run --source-url ${state.latestSourceRevision.sourceUrl} --revision-date ${state.latestSourceRevision.revisionDate} --effective-date ${state.latestSourceRevision.effectiveDate ?? state.latestSourceRevision.revisionDate} --version-id ${buildVersionId(state.latestSourceRevision)}`;
+  const signed = state.signedAmendments.map((law) => `- ${law}`).join("\n") || "- none listed";
+  const nextStep =
+    state.pendingRevisions.length > 0
+      ? `Next safe import dry-run commands, the earliest edition first:
+
+\`\`\`bash
+${state.pendingRevisions.map(formatImportCommand).join("\n")}
+\`\`\`
+
+Do not use \`--write\` or \`--set-current\` until the dry-run report has been reviewed.
+The steps are in docs/OPERATIONS.md.`
+      : "Nothing to import.";
 
   return `# 63-FZ Amendment Monitor Report
 
@@ -408,21 +457,20 @@ function formatMonitorReport(state: MonitorState) {
 - Latest source revision already imported: ${state.latestVersionAlreadyImported ? "yes" : "no"}
 - Previous check: ${previous}
 
-Next safe import dry-run command:
+Amendments the source lists as signed (their text may not be there yet):
 
-\`\`\`bash
-${importCommand}
-\`\`\`
+${signed}
 
-Do not use \`--write\` or \`--set-current\` until the dry-run report has been reviewed.
+${nextStep}
 `;
 }
 
-function buildVersionId(revision: SourceRevision) {
-  if (revision.status === 0) {
-    return `63fz-current-${revision.revisionDate}`;
-  }
+/** The address is quoted: a bare "&" would cut the command in two. */
+export function formatImportCommand(revision: SourceRevision) {
+  return `pnpm law:import:63fz -- --dry-run --source-url "${revision.sourceUrl}" --revision-date ${revision.revisionDate} --effective-date ${revision.effectiveDate ?? revision.revisionDate} --version-id ${buildVersionId(revision)}`;
+}
 
+function buildVersionId(revision: SourceRevision) {
   const suffix =
     revision.effectiveDate && revision.effectiveDate !== revision.revisionDate
       ? `-effective-${revision.effectiveDate}`

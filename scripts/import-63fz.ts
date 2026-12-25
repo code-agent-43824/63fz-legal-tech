@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { PrismaClient, type FragmentType } from "@prisma/client";
 import { HTMLElement, parse } from "node-html-parser";
+import { findAmendingLaws, normalizeForComparison } from "../src/lib/change-history";
 import { invalidatePublicReaderCache } from "../src/lib/reader-cache";
 
 const DEFAULT_SOURCE_URL =
@@ -112,12 +113,7 @@ type ImportReport = {
   sourceNotesSkipped: number;
   corrections: SourceCorrection[];
   warnings: string[];
-  comparison: {
-    added: number;
-    changed: number;
-    deleted: number;
-    unchanged: number;
-  } | null;
+  comparison: ReturnType<typeof compareEditions> | null;
 };
 
 async function main() {
@@ -858,6 +854,10 @@ function formatReport(report: ImportReport, writeMode: boolean) {
 - Article sequence: ${report.articleNumbers.join(", ")}
 - Comparison with current version: ${formatComparison(report.comparison)}
 
+Changes against the current version:
+
+${report.comparison ? report.comparison.changes.map((change) => `- ${change}`).join("\n") || "- none" : "- not available"}
+
 Warnings:
 
 ${warningLines}
@@ -892,6 +892,47 @@ function formatComparison(comparison: ImportReport["comparison"]) {
   ].join(", ");
 }
 
+type ComparedFragment = Pick<ParsedBlock, "amendedBy" | "stableId" | "text" | "type">;
+
+/**
+ * What the edition does to the current one. The list is for the person who confirms the import: a
+ * change with no law named beside it is either a gap in the source's notes or a misprint of it, as
+ * "б)" for "6)" was.
+ */
+export function compareEditions(current: ComparedFragment[], imported: ComparedFragment[]) {
+  const [before, after] = [current, imported].map(
+    (fragments) => new Map(fragments.map((fragment) => [fragment.stableId, fragment])),
+  );
+  const summary = { added: 0, changed: 0, deleted: 0, unchanged: 0, changes: [] as string[] };
+  const list = (change: string, { stableId, type }: ComparedFragment) => {
+    // The text of an article repeats its parts, which are listed themselves.
+    if (change === "changed" && type === "article") return;
+    const laws = findAmendingLaws(stableId, before, after);
+    const source = change === "deleted" ? "" : `: ${laws.join(", ") || "NO LAW NAMED IN THE SOURCE"}`;
+    summary.changes.push(`${change} ${stableId}${source}`);
+  };
+
+  for (const fragment of imported) {
+    const known = before.get(fragment.stableId);
+    if (!known) {
+      summary.added += 1;
+      list("added", fragment);
+    } else if (normalizeForComparison(known.text) === normalizeForComparison(fragment.text)) {
+      summary.unchanged += 1;
+    } else {
+      summary.changed += 1;
+      list("changed", fragment);
+    }
+  }
+  for (const fragment of current) {
+    if (after.has(fragment.stableId)) continue;
+    summary.deleted += 1;
+    list("deleted", fragment);
+  }
+
+  return summary;
+}
+
 async function compareWithCurrentVersion(fragments: ParsedBlock[], versionId: string) {
   if (!process.env.DATABASE_URL) {
     return null;
@@ -914,35 +955,7 @@ async function compareWithCurrentVersion(fragments: ParsedBlock[], versionId: st
       return null;
     }
 
-    const currentByStableId = new Map(
-      law.currentVersion.fragments.map((fragment) => [fragment.stableId, fragment.text]),
-    );
-    const importedStableIds = new Set(fragments.map((fragment) => fragment.stableId));
-    const summary = {
-      added: 0,
-      changed: 0,
-      deleted: 0,
-      unchanged: 0,
-    };
-
-    for (const fragment of fragments) {
-      const currentText = currentByStableId.get(fragment.stableId);
-      if (currentText === undefined) {
-        summary.added += 1;
-      } else if (normalizeForComparison(currentText) === normalizeForComparison(fragment.text)) {
-        summary.unchanged += 1;
-      } else {
-        summary.changed += 1;
-      }
-    }
-
-    for (const stableId of currentByStableId.keys()) {
-      if (!importedStableIds.has(stableId)) {
-        summary.deleted += 1;
-      }
-    }
-
-    return summary;
+    return compareEditions(law.currentVersion.fragments, fragments);
   } finally {
     await prisma.$disconnect();
   }
@@ -1273,10 +1286,6 @@ function buildVersionId(revisionDate: string) {
   }
 
   return `63fz-revision-${revisionDate}`;
-}
-
-function normalizeForComparison(value: string) {
-  return value.replace(/\s+/g, " ").trim();
 }
 
 /** Of the text as the source has it, so that a stored edition can be checked against the source. */

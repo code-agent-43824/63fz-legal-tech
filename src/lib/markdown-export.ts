@@ -4,7 +4,7 @@ import { formatRewordedNote, loadPublicMaterials, selectNormMaterials } from "@/
 import { PUBLIC_READER_STATUSES } from "@/lib/publication-policy";
 import { prisma } from "@/lib/prisma";
 import { makeSafeSourceLink, parseSafeSourceLinks } from "@/lib/source-links";
-import { formatVersionLabel } from "@/lib/version-label";
+import { awaitsSwitch, formatVersionLabel, isNotYetInForce } from "@/lib/version-label";
 
 /** Set when the norm was reworded after the material was written. */
 type WrittenFor = { writtenForLabel?: string | null };
@@ -34,7 +34,7 @@ export type MarkdownExportData = {
   lawTitle: string;
   versionLabel: string;
   versionId: string;
-  isCurrent: boolean;
+  versionStatus: string;
   effectiveDate: string | null;
   sourceName: string | null;
   sourceUrl: string | null;
@@ -145,7 +145,13 @@ export async function getMarkdownExportData(versionId?: string): Promise<Markdow
     lawTitle: law.title,
     versionLabel: formatVersionLabel(selectedVersion.title, selectedVersion.effectiveDate, now),
     versionId: selectedVersion.id,
-    isCurrent,
+    versionStatus: isCurrent
+      ? "текущая"
+      : isNotYetInForce(selectedVersion.effectiveDate, now)
+        ? "не вступила в силу"
+        : awaitsSwitch(selectedVersion.effectiveDate, law.currentVersion?.effectiveDate ?? null, now)
+          ? "вступила в силу"
+          : "историческая",
     effectiveDate: formatDate(selectedVersion.effectiveDate),
     sourceName: selectedVersion.sourceName,
     sourceUrl: makeSafeSourceLink(selectedVersion.sourceUrl, selectedVersion.sourceName)?.href ?? null,
@@ -171,7 +177,7 @@ export function buildMarkdownExport(data: MarkdownExportData) {
     "",
     `- Редакция: ${escapeMarkdownInline(data.versionLabel)}`,
     `- ID редакции: \`${escapeBackticks(data.versionId)}\``,
-    `- Статус редакции: ${data.isCurrent ? "текущая" : "историческая"}`,
+    `- Статус редакции: ${data.versionStatus}`,
     `- Дата начала действия: ${data.effectiveDate ?? "не указана"}`,
     `- Источник текста: ${formatSource(data)}`,
     `- Дата проверки источника: ${data.sourceRetrievedAt ?? "не указана"}`,
